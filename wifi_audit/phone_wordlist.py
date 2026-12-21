@@ -66,24 +66,56 @@ def candidates(region: str, start: int, count: int):
 
 
 def main() -> None:
+    from . import common_passwords as cp
+
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--region", default="US", help="ISO region, e.g. US, GB, DE")
-    p.add_argument("--start", type=int, required=True,
-                   help="First national number, e.g. 4155550100")
+    # Phone-number candidates (optional).
+    p.add_argument("--region", default="US",
+                   help="ISO region for phone numbers, e.g. US, IN, GB, DE")
+    p.add_argument("--start", type=int,
+                   help="First national number, e.g. 9876543210 (IN) / 4155550100 (US)")
     p.add_argument("--count", type=int, default=1,
                    help="How many consecutive numbers to expand (default 1)")
+    # Common / default / vendor passwords.
+    p.add_argument("--defaults", action="store_true",
+                   help="include common weak + router/vendor default passwords")
+    # Wi-Fi name (SSID) as password.
+    p.add_argument("--ssid", action="append", default=[],
+                   help="add candidates built from a Wi-Fi name (repeatable)")
+    # Formats / mangling.
+    p.add_argument("--mangle", action="store_true",
+                   help="expand with case/leetspeak/suffix format variants")
     p.add_argument("-o", "--out", default="phone_wordlist.txt",
                    help="Output file (default phone_wordlist.txt)")
     args = p.parse_args()
 
+    if not (args.start or args.defaults or args.ssid):
+        p.error("nothing to generate: pass --start, --defaults, and/or --ssid")
+
+    pool: list[str] = []
+    if args.start:
+        pool.extend(candidates(args.region, args.start, args.count))
+    if args.defaults:
+        pool.extend(cp.all_common())
+    for name in args.ssid:
+        pool.extend(cp.with_ssid_variants(name))
+
+    if args.mangle:
+        pool = cp.mangle(pool)
+
+    # Final dedup, preserving order and WPA2 length validity.
+    seen: set[str] = set()
     written = 0
     with open(args.out, "w") as fh:
-        for cand in candidates(args.region, args.start, args.count):
+        for cand in pool:
+            if cand in seen or not (8 <= len(cand) <= 63):
+                continue
+            seen.add(cand)
             fh.write(cand + "\n")
             written += 1
 
-    print(f"Wrote {written} candidates to {args.out}")
-    print(f"Use against YOUR OWN capture only:")
+    print(f"Wrote {written} unique candidates to {args.out}")
+    print("Use against an AUTHORIZED, in-scope capture only:")
     print(f"  aircrack-ng -w {args.out} your-capture-01.cap")
 
 
