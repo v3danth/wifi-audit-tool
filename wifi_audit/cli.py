@@ -12,6 +12,7 @@ authorization. You -- the operator -- are responsible for staying within scope.
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 
 from . import __version__
@@ -38,12 +39,22 @@ def main(argv: list[str] | None = None) -> None:
 
     cmd, rest = argv[0], argv[1:]
     sys.argv = [f"wifi-audit {cmd}", *rest]
-    if cmd == "wordlist":
-        phone_wordlist.main()
-    elif cmd == "pick":
-        picker.main()
-    else:
-        p.parse_args(argv)  # unknown -> argparse error
+    try:
+        if cmd == "wordlist":
+            phone_wordlist.main()
+        elif cmd == "pick":
+            picker.main()
+        else:
+            p.parse_args(argv)  # unknown -> argparse error
+    except BrokenPipeError:
+        # Downstream (head, aircrack-ng) closed the pipe early; exit quietly.
+        try:
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        except OSError:
+            pass
+        sys.exit(0)
+    except KeyboardInterrupt:
+        sys.exit(130)
 
 
 if __name__ == "__main__":

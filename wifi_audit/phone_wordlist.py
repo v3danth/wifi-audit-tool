@@ -82,15 +82,28 @@ def main() -> None:
     # Wi-Fi name (SSID) as password.
     p.add_argument("--ssid", action="append", default=[],
                    help="add candidates built from a Wi-Fi name (repeatable)")
+    # Router default-key formats.
+    p.add_argument("--digits", type=int, metavar="N",
+                   help="generate all N-digit numeric router keys (8=100M; stream!)")
+    p.add_argument("--digit-prefix", default="",
+                   help="fix leading digits for --digits to shrink the space")
+    p.add_argument("--bssid", action="append", default=[],
+                   help="derive MAC-based default keys from a BSSID (repeatable)")
+    p.add_argument("--hex-style", action="store_true",
+                   help="add common uppercase-hex factory-key shapes")
     # Formats / mangling.
     p.add_argument("--mangle", action="store_true",
                    help="expand with case/leetspeak/suffix format variants")
     p.add_argument("-o", "--out", default="phone_wordlist.txt",
-                   help="Output file (default phone_wordlist.txt)")
+                   help="Output file, or '-' for stdout (pipe to aircrack-ng -w -)")
     args = p.parse_args()
 
-    if not (args.start or args.defaults or args.ssid):
-        p.error("nothing to generate: pass --start, --defaults, and/or --ssid")
+    if not (args.start or args.defaults or args.ssid or args.digits
+            or args.bssid or args.hex_style):
+        p.error("nothing to generate: pass --start, --defaults, --ssid, "
+                "--digits, --bssid, and/or --hex-style")
+
+    from . import router_formats as rf
 
     pool: list[str] = []
     if args.start:
@@ -99,24 +112,42 @@ def main() -> None:
         pool.extend(cp.all_common())
     for name in args.ssid:
         pool.extend(cp.with_ssid_variants(name))
+    for bssid in args.bssid:
+        pool.extend(rf.mac_based(bssid))
+    if args.hex_style:
+        pool.extend(rf.hex_style())
 
     if args.mangle:
         pool = cp.mangle(pool)
 
-    # Final dedup, preserving order and WPA2 length validity.
+    # Pick output sink: file or stdout ('-').
+    out = sys.stdout if args.out == "-" else open(args.out, "w")
     seen: set[str] = set()
     written = 0
-    with open(args.out, "w") as fh:
+    try:
+        # Word-based candidates: dedup, enforce WPA2 length.
         for cand in pool:
             if cand in seen or not (8 <= len(cand) <= 63):
                 continue
             seen.add(cand)
-            fh.write(cand + "\n")
+            out.write(cand + "\n")
             written += 1
+        # Numeric router-key space: stream, NOT buffered (can be 100M lines).
+        if args.digits:
+            for cand in rf.numeric_keys(args.digits, args.digit_prefix):
+                out.write(cand + "\n")
+                written += 1
+    finally:
+        if out is not sys.stdout:
+            out.close()
 
-    print(f"Wrote {written} unique candidates to {args.out}")
-    print("Use against an AUTHORIZED, in-scope capture only:")
-    print(f"  aircrack-ng -w {args.out} your-capture-01.cap")
+    if args.out != "-":
+        print(f"Wrote {written} candidates to {args.out}")
+        print("Use against an AUTHORIZED, in-scope capture only:")
+        print(f"  aircrack-ng -w {args.out} your-capture-01.cap")
+        if args.digits and args.digits >= 8 and not args.digit_prefix:
+            print(f"NOTE: {args.digits}-digit numeric space is huge. Consider "
+                  f"'-o -' to pipe straight into aircrack-ng, or --digit-prefix.")
 
 
 if __name__ == "__main__":
