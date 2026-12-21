@@ -14,7 +14,13 @@ prefix. Use only against networks you are authorized to test.
 """
 from __future__ import annotations
 
-from typing import Iterator
+from collections.abc import Iterator
+
+from .wpa import WPA2_MAX_LEN, WPA2_MIN_LEN, is_valid_key
+
+__all__ = ["numeric_keys", "mac_based", "hex_style"]
+
+_HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
 
 
 def numeric_keys(length: int = 8, prefix: str = "") -> Iterator[str]:
@@ -23,15 +29,15 @@ def numeric_keys(length: int = 8, prefix: str = "") -> Iterator[str]:
     e.g. numeric_keys(8) -> 00000000 .. 99999999  (100M items; stream, don't store)
          numeric_keys(8, prefix="98") -> 98000000 .. 98999999  (1M items)
     """
-    if not (8 <= length <= 63):
-        return  # WPA2 keys must be 8-63 chars
-    if not prefix.isdigit() and prefix != "":
+    if not WPA2_MIN_LEN <= length <= WPA2_MAX_LEN:
+        return
+    if prefix and not prefix.isdigit():
         return
     remaining = length - len(prefix)
     if remaining < 0:
         return
-    for n in range(10 ** remaining):
-        yield prefix + str(n).zfill(remaining)
+    for number in range(10 ** remaining):
+        yield prefix + str(number).zfill(remaining)
 
 
 def mac_based(bssid: str) -> list[str]:
@@ -41,7 +47,7 @@ def mac_based(bssid: str) -> list[str]:
     full MAC without separators, and those padded to a valid length.
     """
     hexd = bssid.replace(":", "").replace("-", "").strip()
-    if len(hexd) < 8 or not all(c in "0123456789abcdefABCDEF" for c in hexd):
+    if len(hexd) < 8 or not set(hexd) <= _HEX_DIGITS:
         return []
     last8 = hexd[-8:]
     full = hexd[-12:] if len(hexd) >= 12 else hexd
@@ -50,7 +56,7 @@ def mac_based(bssid: str) -> list[str]:
         full.lower(), full.upper(),
         ("0x" + last8).lower(),
     }
-    return [k for k in raw if 8 <= len(k) <= 63]
+    return [key for key in raw if is_valid_key(key)]
 
 
 def hex_style(count: int = 0) -> list[str]:

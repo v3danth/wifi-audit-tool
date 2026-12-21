@@ -6,6 +6,13 @@ the generator -- they are kept here only because people pad them (e.g. "admin" -
 "admin123"). The point of testing these is defensive: any network whose key is on
 this list must be changed to a long random passphrase or WPA3-SAE.
 """
+from __future__ import annotations
+
+from collections.abc import Iterable
+
+from .wpa import is_valid_key
+
+__all__ = ["all_common", "with_ssid_variants", "mangle"]
 
 # Most common human-chosen weak passwords (8+ chars where WPA2-valid).
 COMMON = [
@@ -63,60 +70,59 @@ PATTERNS = [
 ]
 
 
-def all_common(min_len: int = 8, max_len: int = 63) -> list[str]:
-    """Return deduped common/default candidates valid as WPA2 keys."""
-    seen: dict[str, None] = {}
-    for word in (*COMMON, *DEFAULTS, *VENDOR_DEFAULTS, *PATTERNS):
-        if min_len <= len(word) <= max_len and word not in seen:
-            seen[word] = None
-    return list(seen)
+def all_common() -> list[str]:
+    """Deduped common, default and vendor candidates valid as WPA2 keys, in a
+    stable order."""
+    words = (*COMMON, *DEFAULTS, *VENDOR_DEFAULTS, *PATTERNS)
+    return [w for w in dict.fromkeys(words) if is_valid_key(w)]
 
 
 # Common character substitutions people make ("leetspeak").
 _LEET = {"a": "@", "e": "3", "i": "1", "o": "0", "s": "$"}
 # Suffixes people append to satisfy "needs a number/symbol" rules.
-_SUFFIXES = ["", "1", "12", "123", "1234", "!", "@", "2023", "2024", "2025"]
+_SUFFIXES = ("", "1", "12", "123", "1234", "!", "@", "2023", "2024", "2025")
 
 
 def _leet(word: str) -> str:
-    return "".join(_LEET.get(c, c) for c in word)
+    """A leetspeak spelling of a word (a->@, e->3, ...)."""
+    return "".join(_LEET.get(char, char) for char in word)
 
 
-def mangle(words, min_len: int = 8, max_len: int = 63) -> list[str]:
-    """Expand each word into common password 'formats' people actually use.
-
-    Variants: original, lower/UPPER/Capitalized, a leetspeak version, and each of
-    those with common numeric/symbol suffixes appended. Deduped and length-valid.
-    """
+def mangle(words: Iterable[str]) -> list[str]:
+    """Expand each word into the formats people actually use: case variants, a
+    leetspeak form, and each with common numeric/symbol suffixes. Deduped and
+    length-valid, order preserved."""
     out: list[str] = []
     seen: set[str] = set()
-    for w in words:
-        bases = {w, w.lower(), w.upper(), w.capitalize(), _leet(w.lower())}
+    for word in words:
+        bases = dict.fromkeys(
+            (word, word.lower(), word.upper(), word.capitalize(), _leet(word.lower()))
+        )
         for base in bases:
-            for suf in _SUFFIXES:
-                cand = base + suf
-                if min_len <= len(cand) <= max_len and cand not in seen:
-                    seen.add(cand)
-                    out.append(cand)
+            for suffix in _SUFFIXES:
+                candidate = base + suffix
+                if is_valid_key(candidate) and candidate not in seen:
+                    seen.add(candidate)
+                    out.append(candidate)
     return out
 
 
-def with_ssid_variants(ssid: str, min_len: int = 8, max_len: int = 63) -> list[str]:
-    """Candidates built from an SSID, since people reuse the network name.
+_SSID_SUFFIXES = ("", "1", "123", "1234", "12345", "123456", "!", "@123",
+                  "2021", "2022", "2023", "2024", "2025", "wifi", "WiFi")
 
-    e.g. SSID 'ClientCorp' -> ClientCorp123, ClientCorp2024, ClientCorp!, etc.
-    """
+
+def with_ssid_variants(ssid: str) -> list[str]:
+    """Candidates built from a Wi-Fi name, since people reuse the network name
+    as the key, e.g. 'ClientCorp' -> ClientCorp123, ClientCorp2024, ClientCorp!."""
     base = ssid.strip()
     if not base:
         return []
-    suffixes = ["", "1", "123", "1234", "12345", "123456", "!", "@123",
-                "2021", "2022", "2023", "2024", "2025", "wifi", "WiFi"]
     out: list[str] = []
     seen: set[str] = set()
-    for variant in (base, base.lower(), base.upper(), base.capitalize()):
-        for suf in suffixes:
-            cand = variant + suf
-            if min_len <= len(cand) <= max_len and cand not in seen:
-                seen.add(cand)
-                out.append(cand)
+    for variant in dict.fromkeys((base, base.lower(), base.upper(), base.capitalize())):
+        for suffix in _SSID_SUFFIXES:
+            candidate = variant + suffix
+            if is_valid_key(candidate) and candidate not in seen:
+                seen.add(candidate)
+                out.append(candidate)
     return out
