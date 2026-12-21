@@ -9,7 +9,7 @@ from __future__ import annotations
 import datetime as dt
 import getpass
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from .scan import AP
@@ -32,7 +32,7 @@ def log_selection(selected: Sequence[AP], log_path: str | Path) -> None:
 
 
 def confirm_scope(selected: Sequence[AP], log_path: str | Path,
-                  prompt=input) -> bool:
+                  prompt: Callable[[str], str] = input) -> bool:
     """Show the selection, require the confirm phrase, and log it. Returns True
     to proceed. `prompt` is injectable so the step can be tested."""
     print("You selected the following target(s):")

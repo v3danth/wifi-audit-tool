@@ -34,7 +34,8 @@ def _load(csv_path: str) -> list[AP]:
         return []
 
 
-def _run_ui(stdscr, csv_path: str, refresh: float) -> list[AP] | None:
+def _run_ui(stdscr: curses.window, csv_path: str,
+            refresh: float) -> list[AP] | None:
     curses.curs_set(0)
     curses.use_default_colors()
     with contextlib.suppress(curses.error):

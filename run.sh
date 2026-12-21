@@ -13,8 +13,8 @@
 #
 set -euo pipefail
 
-# Subcommands that drive airodump-ng/aireplay-ng and so need root.
-readonly ROOT_COMMANDS=" pick tui "
+# Subcommands that drive airmon-ng/airodump-ng/aireplay-ng and so need root.
+readonly ROOT_COMMANDS=" scan auto pick tui "
 
 # Resolve the project directory even when called from elsewhere or via sudo.
 readonly PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

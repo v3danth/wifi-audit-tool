@@ -3,6 +3,7 @@ phone number. Pure generators; no I/O."""
 from __future__ import annotations
 
 from collections.abc import Iterator
+from types import ModuleType
 from typing import TYPE_CHECKING
 
 from .wpa import is_valid_key
@@ -17,7 +18,7 @@ class MissingDependency(RuntimeError):
     """Raised when the optional phonenumbers dependency is not installed."""
 
 
-def _phonenumbers():
+def _phonenumbers() -> ModuleType:
     """Import phonenumbers lazily so the rest of the package works without it."""
     try:
         import phonenumbers
