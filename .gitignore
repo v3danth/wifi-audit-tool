@@ -28,3 +28,6 @@ build/
 dist/
 .venv/
 venv/
+
+# third-party driver source cloned by install.sh
+drivers/
