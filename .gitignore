@@ -10,9 +10,11 @@ scan-*
 *.hccapx
 *.22000
 
-# Generated wordlists (can contain real phone numbers)
-*wordlist*.txt
-phone_wordlist*
+# Generated wordlists (can contain real phone numbers) -- outputs only,
+# never the source module wifi_audit/phone_wordlist.py
+/*wordlist*.txt
+/phone_wordlist*.txt
+!wifi_audit/phone_wordlist.py
 
 # Audit-trail / attestation logs (engagement records — keep local)
 *attestation*.log
