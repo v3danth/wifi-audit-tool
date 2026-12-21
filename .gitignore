@@ -1,0 +1,28 @@
+# NEVER commit capture data or audit logs — they contain real network data
+*.cap
+*.pcap
+*.pcapng
+*.csv
+*.netxml
+*.kismet*
+handshake_*
+scan-*
+*.hccapx
+*.22000
+
+# Generated wordlists (can contain real phone numbers)
+*wordlist*.txt
+phone_wordlist*
+
+# Audit-trail / attestation logs (engagement records — keep local)
+*attestation*.log
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/

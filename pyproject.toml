@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wifi-audit-tool"
+version = "0.1.0"
+description = "Scoped Wi-Fi security auditing CLI for authorized engagements"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["phonenumbers>=8.13"]
+
+[project.scripts]
+wifi-audit = "wifi_audit.cli:main"
+
+[tool.setuptools]
+packages = ["wifi_audit"]
