@@ -28,7 +28,3 @@ build/
 dist/
 .venv/
 venv/
-
-# venv & build metadata
-.venv/
-*.egg-info/
