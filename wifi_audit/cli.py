@@ -86,6 +86,12 @@ def build_parser() -> argparse.ArgumentParser:
                     help="all N-digit numeric router keys (8=100M; stream with -o -)")
     wl.add_argument("--digit-prefix", default="",
                     help="fix leading digits for --digits to shrink the space")
+    wl.add_argument("--phone-prefix", metavar="DIGITS",
+                    help="sweep ALL valid phone numbers under this prefix "
+                         "(with --region); e.g. --region IN --phone-prefix 98765")
+    wl.add_argument("--phone-length", type=int, metavar="N",
+                    help="national-number length for --phone-prefix "
+                         "(default: inferred from the region)")
     wl.add_argument("--mangle", action="store_true",
                     help="add case/leetspeak/suffix format variants")
     wl.add_argument("-o", "--out", default="phone_wordlist.txt",
@@ -141,7 +147,8 @@ def _spec_from_args(args: argparse.Namespace) -> WordlistSpec:
         region=args.region, start=args.start, count=args.count,
         defaults=args.defaults, ssids=tuple(args.ssid), bssids=tuple(args.bssid),
         hex_style=args.hex_style, digits=args.digits,
-        digit_prefix=args.digit_prefix, mangle=args.mangle,
+        digit_prefix=args.digit_prefix, phone_prefix=args.phone_prefix,
+        phone_length=args.phone_length, mangle=args.mangle,
     )
 
 
@@ -149,8 +156,8 @@ def cmd_wordlist(args: argparse.Namespace) -> int:
     """Generate a wordlist to a file or stdout."""
     spec = _spec_from_args(args)
     if not spec.requests_anything():
-        logger.error("nothing to generate: pass --start, --defaults, --ssid, "
-                     "--bssid, --hex-style and/or --digits")
+        logger.error("nothing to generate: pass --start, --phone-prefix, "
+                     "--defaults, --ssid, --bssid, --hex-style and/or --digits")
         return 2
 
     to_stdout = args.out == "-"
@@ -161,7 +168,7 @@ def cmd_wordlist(args: argparse.Namespace) -> int:
         for candidate in build(spec):
             sink.write(candidate + "\n")
             written += 1
-    except MissingDependency as exc:
+    except (MissingDependency, ValueError) as exc:
         logger.error("%s", exc)
         return 1
     finally:

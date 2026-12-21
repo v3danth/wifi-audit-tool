@@ -28,12 +28,15 @@ class WordlistSpec:
     hex_style: bool = False
     digits: int | None = None
     digit_prefix: str = ""
+    phone_prefix: str | None = None
+    phone_length: int | None = None
     mangle: bool = False
 
     def requests_anything(self) -> bool:
         """True if the spec asks for at least one candidate source."""
         return any((self.start is not None, self.defaults, self.ssids,
-                    self.bssids, self.hex_style, self.digits))
+                    self.bssids, self.hex_style, self.digits,
+                    self.phone_prefix is not None))
 
 
 def _word_sources(spec: WordlistSpec) -> Iterator[str]:
@@ -64,7 +67,10 @@ def build(spec: WordlistSpec) -> Iterator[str]:
             seen.add(word)
             yield word
 
+    # Streamed, not deduped against `seen`: these spaces are far too large to
+    # track, and overlap with the word candidates is negligible.
     if spec.digits is not None:
-        # Streamed, not deduped against `seen`: the space is far too large to
-        # track, and overlap with word candidates is negligible.
         yield from router_formats.numeric_keys(spec.digits, spec.digit_prefix)
+    if spec.phone_prefix is not None:
+        yield from phone_numbers.phone_prefix_candidates(
+            spec.region, spec.phone_prefix, spec.phone_length)

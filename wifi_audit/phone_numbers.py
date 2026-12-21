@@ -11,7 +11,10 @@ from .wpa import is_valid_key
 if TYPE_CHECKING:
     from phonenumbers import PhoneNumber
 
-__all__ = ["formats_for", "phone_candidates", "MissingDependency"]
+__all__ = [
+    "formats_for", "phone_candidates", "phone_prefix_candidates",
+    "national_length", "MissingDependency",
+]
 
 
 class MissingDependency(RuntimeError):
@@ -73,3 +76,38 @@ def phone_candidates(region: str, start: int, count: int) -> Iterator[str]:
             if form not in seen:
                 seen.add(form)
                 yield form
+
+
+def national_length(region: str) -> int:
+    """How many digits a national number has in `region`, from an example
+    number; callers use it to size a prefix sweep."""
+    pn = _phonenumbers()
+    example = (pn.example_number_for_type(region, pn.PhoneNumberType.MOBILE)
+               or pn.example_number(region))
+    if example is None:
+        raise ValueError(f"no example number for region {region!r}")
+    return len(str(example.national_number))
+
+
+def phone_prefix_candidates(region: str, prefix: str,
+                            length: int | None = None) -> Iterator[str]:
+    """Stream every valid number in `region` whose national number starts with
+    `prefix`, in all formats. `length` defaults to the region's national length,
+    so a 5-digit prefix in a 10-digit region sweeps the last 5 digits (100k)."""
+    pn = _phonenumbers()
+    if prefix and not prefix.isdigit():
+        raise ValueError(f"phone prefix must be digits, got {prefix!r}")
+    total = length if length is not None else national_length(region)
+    remaining = total - len(prefix)
+    if remaining < 0:
+        raise ValueError(f"prefix {prefix!r} is longer than {total} digits")
+
+    for suffix in range(10 ** remaining):
+        national = prefix + str(suffix).zfill(remaining)
+        try:
+            parsed = pn.parse(national, region)
+        except pn.NumberParseException:
+            continue
+        if not pn.is_valid_number(parsed):
+            continue
+        yield from formats_for(parsed)
