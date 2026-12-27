@@ -295,19 +295,21 @@ def cmd_tui(args: argparse.Namespace) -> int:
                       args.wordlist)
 
 
-def _teardown(monitor: str, keep_monitor: bool) -> None:
-    """Return the card to normal unless the user asked to keep monitor mode."""
+def _teardown(iface: str, monitor: str, strategy: str, keep_monitor: bool) -> None:
+    """Return the card to normal unless the user asked to keep monitor mode.
+    `iface` is the original interface, re-managed per the release strategy."""
     if keep_monitor:
         logger.info("leaving %s in monitor mode (--keep-monitor)", monitor)
         return
     radio.stop_monitor(monitor)
-    radio.restore_networking()
+    radio.restore_interface(iface, strategy)
 
 
 def cmd_scan(args: argparse.Namespace) -> int:
     """Enable monitor mode and run a scan, writing a CSV. Needs root."""
     try:
-        monitor = radio.start_monitor(args.iface, kill_interfering=not args.no_kill)
+        monitor, strategy = radio.start_monitor(
+            args.iface, kill_interfering=not args.no_kill)
     except MonitorError as exc:
         logger.error("%s", exc)
         return 1
@@ -317,7 +319,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
         logger.error("%s", exc)
         return 1
     finally:
-        _teardown(monitor, args.keep_monitor)
+        _teardown(args.iface, monitor, strategy, args.keep_monitor)
     logger.info("scan written to %s", csv)
     print(csv)
     return 0
@@ -360,8 +362,10 @@ def cmd_auto(args: argparse.Namespace) -> int:
             logger.error("%s", exc)
             return 1
 
+    iface = args.iface  # keep the original name; args.iface is reused for capture
     try:
-        monitor = radio.start_monitor(args.iface, kill_interfering=not args.no_kill)
+        monitor, strategy = radio.start_monitor(
+            iface, kill_interfering=not args.no_kill)
     except MonitorError as exc:
         logger.error("%s", exc)
         return 1
@@ -385,7 +389,7 @@ def cmd_auto(args: argparse.Namespace) -> int:
     finally:
         if scanner is not None:
             scanner.terminate()
-        _teardown(monitor, args.keep_monitor)
+        _teardown(iface, monitor, strategy, args.keep_monitor)
 
 
 def _prime_source(source: capture.WordSource) -> None:

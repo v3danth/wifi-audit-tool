@@ -36,16 +36,24 @@ pip install -e .          # or run via: python3 -m wifi_audit.cli
 
 `auto` runs the whole pipeline in one command — build the wordlist, enable
 monitor mode, scan, let you pick in-scope targets, capture a handshake each, and
-crack — then prints a summary of which keys were recovered. It needs root:
+crack — then prints a summary of which keys were recovered. It needs root. With
+no `--wordlist` and no source flags it defaults to every source (all list words
+plus the full regional phone sweep):
 
 ```bash
-sudo wifi-audit auto --iface wlan0 --deauth 5 \
-    --defaults --github-common --region US --start 4155550100 --count 100
+sudo wifi-audit auto                                  # all defaults, uses the USB adapter
+sudo wifi-audit auto --iface wlan0 --region US --start 4155550100 --count 100
 ```
+
+Only the chosen adapter is taken off NetworkManager (via `nmcli`), so a second,
+built-in Wi-Fi card keeps its connection during the audit; it is handed back on
+exit. `--no-kill` leaves NetworkManager fully alone. Candidates are streamed
+straight into `aircrack-ng` (words first, phone sweep last), so the list is never
+written to disk and the phone sweep can run unbounded until a key is found.
 
 The wordlist is built inline from the same flags the `wordlist` command takes
 (`--defaults`, `--github-common`, `--region/--start/--count`, `--phone-prefix`,
-`--digits`, `--ssid`, `--bssid`, ...) and written to `auto_wordlist.txt`. To use
+`--digits`, `--ssid`, `--bssid`, ...). To use
 a list you already have, pass `--wordlist wl.txt` instead and omit the build
 flags. `--github-common` pulls a common-password list from SecLists on GitHub
 (cached after the first download). Use `--dry-run` to log a selection without
