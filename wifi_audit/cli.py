@@ -14,6 +14,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import IO
 
@@ -25,6 +26,11 @@ from .remote_wordlist import RemoteWordlistError
 from .wordlist import WordlistSpec, build
 
 logger = logging.getLogger(__name__)
+
+# The operator's RTL8821AU USB adapter (injection-capable); the Intel iwlwifi
+# card usually refuses monitor mode. Override with --iface on any host.
+_DEFAULT_ADAPTER = "wlx2887bac7faa3"
+_DEFAULT_DEAUTH = 5  # frames sent by default to force a handshake
 
 _EPILOG = """\
 examples:
@@ -54,8 +60,9 @@ def _add_audit_args(sub: argparse.ArgumentParser) -> None:
     sub.add_argument("--wordlist", required=True, help="wordlist for aircrack-ng")
     sub.add_argument("--seconds", type=int, default=60,
                      help="capture window per AP (default 60)")
-    sub.add_argument("--deauth", type=int, default=0,
-                     help="deauth frames to force a handshake (injection adapter)")
+    sub.add_argument("--deauth", type=int, default=_DEFAULT_DEAUTH,
+                     help=f"deauth frames to force a handshake "
+                          f"(injection adapter; default {_DEFAULT_DEAUTH}, 0 to disable)")
     sub.add_argument("--log", default="scope_attestation.log",
                      help="audit-trail log file")
     sub.add_argument("--dry-run", action="store_true",
@@ -121,8 +128,9 @@ def build_parser() -> argparse.ArgumentParser:
                       help="seconds between live CSV reloads (default 2)")
 
     scn = sub.add_parser("scan", help="enable monitor mode and scan (sudo)")
-    scn.add_argument("--iface", default="wlan0",
-                     help="wireless interface to put into monitor mode")
+    scn.add_argument("--iface", default=_DEFAULT_ADAPTER,
+                     help="wireless interface to put into monitor mode "
+                          f"(default {_DEFAULT_ADAPTER}, the RTL8821AU adapter)")
     scn.add_argument("--seconds", type=int, default=0,
                      help="scan duration; 0 means until Ctrl-C (default 0)")
     scn.add_argument("--prefix", default="scan", help="CSV filename prefix")
@@ -132,8 +140,9 @@ def build_parser() -> argparse.ArgumentParser:
                      help="leave the card in monitor mode when done")
 
     au = sub.add_parser("auto", help="monitor, scan, select, capture and crack (sudo)")
-    au.add_argument("--iface", default="wlan0",
-                    help="wireless interface to put into monitor mode")
+    au.add_argument("--iface", default=_DEFAULT_ADAPTER,
+                    help="wireless interface to put into monitor mode "
+                         f"(default {_DEFAULT_ADAPTER}, the RTL8821AU adapter)")
     au.add_argument("--wordlist",
                     help="existing wordlist for aircrack-ng; omit to build one "
                          "inline from the wordlist flags below")
@@ -144,8 +153,9 @@ def build_parser() -> argparse.ArgumentParser:
     au.add_argument("--prefix", default="scan", help="scan CSV filename prefix")
     au.add_argument("--seconds", type=int, default=60,
                     help="capture window per selected AP (default 60)")
-    au.add_argument("--deauth", type=int, default=0,
-                    help="deauth frames to force a handshake (injection adapter)")
+    au.add_argument("--deauth", type=int, default=_DEFAULT_DEAUTH,
+                    help=f"deauth frames to force a handshake (injection adapter; "
+                         f"default {_DEFAULT_DEAUTH}, 0 to disable)")
     au.add_argument("--refresh", type=float, default=2.0,
                     help="seconds between live selector reloads (default 2)")
     au.add_argument("--managed", action="store_true",
@@ -312,15 +322,25 @@ def cmd_scan(args: argparse.Namespace) -> int:
     return 0
 
 
+def _with_default_sources(spec: WordlistSpec) -> WordlistSpec:
+    """Every finite word source, for when auto is given no --wordlist and no
+    source flags. The unbounded phone sweep is deliberately excluded: auto must
+    fully build the list before it can crack, so an endless sweep would never
+    let cracking start -- add --all-phones / --phone-prefix explicitly for it."""
+    return replace(spec, defaults=True, github_common=True, mangle=True)
+
+
 def _resolve_wordlist(args: argparse.Namespace) -> str | None:
     """The wordlist auto will crack with: the file given via --wordlist, or one
-    built inline from the wordlist flags and written to --wordlist-out. Returns
-    None if neither a file nor any source was provided. Build errors propagate."""
+    built inline from the wordlist flags and written to --wordlist-out. With no
+    file and no flags, defaults to all list words. Build errors propagate."""
     if args.wordlist:
         return args.wordlist
     spec = _spec_from_args(args)
     if not spec.requests_anything():
-        return None
+        logger.info("no wordlist flags given; defaulting to all list words "
+                    "(--defaults --github-common --mangle)")
+        spec = _with_default_sources(spec)
     out = Path(args.wordlist_out)
     with out.open("w") as sink:
         written = _write_wordlist(spec, sink)

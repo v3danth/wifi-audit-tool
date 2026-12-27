@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from wifi_audit import attest, capture, cli
+from wifi_audit import attest, capture, cli, wordlist
 from wifi_audit.scan import AP
 
 
@@ -68,9 +68,18 @@ def test_resolve_builds_inline(tmp_path: Path) -> None:
     assert "9876543210" in out.read_text(encoding="utf-8")
 
 
-def test_resolve_none_without_any_source() -> None:
-    """No file and no source flags means there is nothing to crack with."""
-    assert cli._resolve_wordlist(_wordlist_args()) is None
+def test_resolve_defaults_to_all_list_words(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No file and no flags falls back to the finite word sources (defaults +
+    GitHub common + mangle), not an error -- so a bare `auto` just works."""
+    monkeypatch.setattr(wordlist.remote_wordlist, "common",
+                        lambda: iter(["commonpass1", "routeradmin"]))
+    out = tmp_path / "auto_wordlist.txt"
+    path = cli._resolve_wordlist(_wordlist_args(wordlist_out=str(out)))
+    assert path == str(out)
+    body = out.read_text(encoding="utf-8")
+    assert "commonpass1" in body     # the GitHub common source was included
+    assert out.stat().st_size > 0
 
 
 # --- the audit loop ---------------------------------------------------------
