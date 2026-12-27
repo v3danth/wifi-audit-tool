@@ -19,7 +19,7 @@ class WordlistSpec:
     """What to put in a wordlist. Every field is optional; at least one source
     must be requested or the list is empty."""
 
-    region: str = "US"
+    region: str = "IN"
     start: int | None = None
     count: int = 1
     defaults: bool = False

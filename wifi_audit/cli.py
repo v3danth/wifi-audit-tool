@@ -65,8 +65,8 @@ def _add_audit_args(sub: argparse.ArgumentParser) -> None:
 def _add_wordlist_source_args(sub: argparse.ArgumentParser) -> None:
     """Candidate-source flags shared by the wordlist and auto subcommands
     (everything that shapes a WordlistSpec; not the output destination)."""
-    sub.add_argument("--region", default="US",
-                     help="ISO region for phone numbers (US, IN, GB, ...)")
+    sub.add_argument("--region", default="IN",
+                     help="ISO region for phone numbers (default IN; US, GB, ...)")
     sub.add_argument("--start", type=int, help="first national phone number")
     sub.add_argument("--count", type=int, default=1,
                      help="consecutive phone numbers to expand (default 1)")
