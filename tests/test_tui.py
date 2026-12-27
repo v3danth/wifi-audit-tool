@@ -34,3 +34,23 @@ def test_hline_pads_to_full_width() -> None:
     _y, text, n = win.calls[0]
     assert text == "title".ljust(20)
     assert n == 20
+
+
+def test_toggle_adds_then_removes() -> None:
+    """Toggling the same BSSID selects it, then clears it."""
+    selected: set[str] = set()
+    tui._toggle(selected, "AA:BB")
+    assert selected == {"AA:BB"}
+    tui._toggle(selected, "AA:BB")
+    assert selected == set()
+
+
+def test_mtime_missing_file_is_negative(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """A not-yet-written CSV reports -1 so the first real write looks changed."""
+    assert tui._mtime(str(tmp_path / "nope.csv")) == -1.0
+
+
+def test_scroll_start_keeps_cursor_visible() -> None:
+    """The table scrolls only once the cursor passes the last visible row."""
+    assert tui._scroll_start(cursor=3, visible=10) == 0     # fits on screen
+    assert tui._scroll_start(cursor=12, visible=10) == 3    # scrolled down
