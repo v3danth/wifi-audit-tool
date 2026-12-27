@@ -56,30 +56,48 @@ def _airmon(*args: str) -> None:
         raise MonitorError("airmon-ng not found; run ./install.sh") from exc
 
 
-def start_monitor(iface: str, kill_interfering: bool = True) -> str:
-    """Enable monitor mode on `iface` and return the monitor interface name.
-
-    Optionally stops services (NetworkManager, wpa_supplicant) that break
-    monitor mode; this drops normal Wi-Fi until restore_networking() runs."""
-    before = monitor_interfaces()
-    if kill_interfering:
-        logger.info("stopping interfering services (airmon-ng check kill)")
-        _airmon("check", "kill")
-    logger.info("enabling monitor mode on %s", iface)
-    _airmon("start", iface)
-
-    after = _iw_dev_types()
+def _pick_monitor(iface: str, before: set[str], after: dict[str, str]) -> str | None:
+    """Name of the monitor interface after airmon-ng ran, or None if none appeared."""
     monitors = {name for name, mode in after.items() if mode == "monitor"}
     created = monitors - before
     if created:
-        monitor = sorted(created)[0]
-    elif f"{iface}mon" in after:
-        monitor = f"{iface}mon"
-    elif after.get(iface) == "monitor":
-        monitor = iface
-    elif monitors:
-        monitor = sorted(monitors)[0]
-    else:
+        return sorted(created)[0]
+    if f"{iface}mon" in after:
+        return f"{iface}mon"
+    if after.get(iface) == "monitor":
+        return iface
+    return sorted(monitors)[0] if monitors else None
+
+
+def start_monitor(iface: str, kill_interfering: bool = True) -> str:
+    """Enable monitor mode on `iface` and return the monitor interface name.
+
+    The interface is checked BEFORE any services are stopped, so a wrong name
+    never leaves Wi-Fi dead. If monitor mode cannot be enabled after services
+    were stopped, networking is restored before the error is raised."""
+    present = _iw_dev_types()
+    if iface not in present:
+        available = ", ".join(sorted(present)) or "none"
+        raise MonitorError(
+            f"interface {iface!r} not found (available: {available}). "
+            "If you expected wlan0, the RTL8821AU driver is not installed "
+            "(run ./install.sh); otherwise pass --iface wlp5s0."
+        )
+
+    before = monitor_interfaces()
+    killed = False
+    if kill_interfering:
+        logger.info("stopping interfering services (airmon-ng check kill)")
+        _airmon("check", "kill")
+        killed = True
+    logger.info("enabling monitor mode on %s", iface)
+    _airmon("start", iface)
+
+    monitor = _pick_monitor(iface, before, _iw_dev_types())
+    if monitor is None:
+        if killed:
+            logger.info("monitor mode failed; restoring networking so Wi-Fi returns")
+            restore_networking()
         raise MonitorError(
             f"could not enable monitor mode on {iface}; the Intel iwlwifi driver "
             "often refuses it. Use the RTL8821AU USB adapter."

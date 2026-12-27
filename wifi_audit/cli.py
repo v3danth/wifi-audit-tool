@@ -89,6 +89,9 @@ def build_parser() -> argparse.ArgumentParser:
     wl.add_argument("--phone-prefix", metavar="DIGITS",
                     help="sweep ALL valid phone numbers under this prefix "
                          "(with --region); e.g. --region IN --phone-prefix 98765")
+    wl.add_argument("--all-phones", action="store_true",
+                    help="sweep EVERY valid number in the region (no prefix); "
+                         "huge and slow -- prefer --phone-prefix")
     wl.add_argument("--phone-length", type=int, metavar="N",
                     help="national-number length for --phone-prefix "
                          "(default: inferred from the region)")
@@ -143,11 +146,14 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _spec_from_args(args: argparse.Namespace) -> WordlistSpec:
     """Turn parsed wordlist arguments into a WordlistSpec."""
+    phone_prefix = args.phone_prefix
+    if args.all_phones and phone_prefix is None:
+        phone_prefix = ""  # empty prefix == sweep the whole region
     return WordlistSpec(
         region=args.region, start=args.start, count=args.count,
         defaults=args.defaults, ssids=tuple(args.ssid), bssids=tuple(args.bssid),
         hex_style=args.hex_style, digits=args.digits,
-        digit_prefix=args.digit_prefix, phone_prefix=args.phone_prefix,
+        digit_prefix=args.digit_prefix, phone_prefix=phone_prefix,
         phone_length=args.phone_length, mangle=args.mangle,
     )
 
@@ -159,6 +165,11 @@ def cmd_wordlist(args: argparse.Namespace) -> int:
         logger.error("nothing to generate: pass --start, --phone-prefix, "
                      "--defaults, --ssid, --bssid, --hex-style and/or --digits")
         return 2
+
+    if spec.phone_prefix is not None and len(spec.phone_prefix) <= 4:
+        logger.warning("sweeping phone numbers under a %d-digit prefix is very "
+                       "large and slow; each number is validated one by one.",
+                       len(spec.phone_prefix))
 
     to_stdout = args.out == "-"
     # Sink may be stdout, so it is closed in the finally below, not via `with`.
