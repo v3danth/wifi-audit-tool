@@ -34,6 +34,15 @@ def _load(csv_path: str) -> list[AP]:
         return []
 
 
+def _hline(win: curses.window, y: int, text: str, w: int, attr: int) -> None:
+    """Draw a full-width line, tolerating curses' bottom-right-corner quirk:
+    writing the screen's last cell leaves the cursor unable to advance and
+    raises ERR, which must not crash the selector (it happens on the footer row
+    and on any resize). The visible line is still drawn."""
+    with contextlib.suppress(curses.error):
+        win.addnstr(y, 0, text.ljust(w), w, attr)
+
+
 def _run_ui(stdscr: curses.window, csv_path: str,
             refresh: float) -> list[AP] | None:
     curses.curs_set(0)
@@ -71,11 +80,10 @@ def _run_ui(stdscr: curses.window, csv_path: str,
         h, w = stdscr.getmaxyx()
 
         title = " wifi-audit  ·  live target selector  (AUTHORIZED networks only) "
-        stdscr.addnstr(0, 0, title.ljust(w), w,
-                       curses.color_pair(3) | curses.A_BOLD)
+        _hline(stdscr, 0, title, w, curses.color_pair(3) | curses.A_BOLD)
         colhdr = (f" {'sel':>3} {'#':>3}  {'BSSID':<18} {'CH':>3} "
                   f"{'PWR':>4}  {'ENC':<8} ESSID")
-        stdscr.addnstr(1, 0, colhdr.ljust(w), w, curses.A_UNDERLINE)
+        _hline(stdscr, 1, colhdr, w, curses.A_UNDERLINE)
 
         visible = h - TOP - 2
         start = max(0, cursor - visible + 1) if cursor >= visible else 0
@@ -90,18 +98,19 @@ def _run_ui(stdscr: curses.window, csv_path: str,
                 attr = curses.color_pair(1) | curses.A_BOLD
             elif ap.bssid in selected:
                 attr = curses.color_pair(2)
-            stdscr.addnstr(y, 0, line.ljust(w), w, attr)
+            _hline(stdscr, y, line, w, attr)
 
         if not aps:
-            stdscr.addnstr(TOP, 2, "Waiting for networks... "
-                           "(is airodump-ng writing this CSV?)", w - 4,
-                           curses.color_pair(4))
+            with contextlib.suppress(curses.error):
+                stdscr.addnstr(TOP, 2, "Waiting for networks... "
+                               "(is airodump-ng writing this CSV?)", max(0, w - 4),
+                               curses.color_pair(4))
 
         foot1 = (f" {len(aps)} APs  ·  {len(selected)} selected   "
                  f"[Space/click] toggle  [a] all  [c] clear  [r] refresh")
         foot2 = " [Enter] proceed with selected   [q/Esc] quit"
-        stdscr.addnstr(h - 2, 0, foot1.ljust(w), w, curses.color_pair(4))
-        stdscr.addnstr(h - 1, 0, foot2.ljust(w), w, curses.color_pair(4))
+        _hline(stdscr, h - 2, foot1, w, curses.color_pair(4))
+        _hline(stdscr, h - 1, foot2, w, curses.color_pair(4))
         stdscr.refresh()
 
         try:

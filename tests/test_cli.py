@@ -3,7 +3,6 @@ audit loop that continues past failures and reports a summary."""
 from __future__ import annotations
 
 import argparse
-from pathlib import Path
 
 import pytest
 
@@ -51,35 +50,30 @@ def test_spec_passes_github_common_through() -> None:
     assert cli._spec_from_args(_wordlist_args(github_common=True)).github_common
 
 
-# --- wordlist resolution for `auto` -----------------------------------------
+# --- wordlist source for `auto` ---------------------------------------------
 
-def test_resolve_prefers_given_wordlist() -> None:
-    """An explicit --wordlist is used verbatim, with no inline build."""
-    assert cli._resolve_wordlist(_wordlist_args(wordlist="given.txt")) == "given.txt"
-
-
-def test_resolve_builds_inline(tmp_path: Path) -> None:
-    """With no --wordlist but a source flag, auto builds a file and returns it."""
-    out = tmp_path / "auto_wordlist.txt"
-    args = _wordlist_args(wordlist_out=str(out), region="IN",
-                          start=9876543210, count=2)
-    path = cli._resolve_wordlist(args)
-    assert path == str(out)
-    assert "9876543210" in out.read_text(encoding="utf-8")
+def test_source_prefers_given_wordlist() -> None:
+    """An explicit --wordlist is used verbatim (a file path), not streamed."""
+    assert cli._auto_source(_wordlist_args(wordlist="given.txt")) == "given.txt"
 
 
-def test_resolve_defaults_to_all_list_words(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """No file and no flags falls back to the finite word sources (defaults +
-    GitHub common + mangle), not an error -- so a bare `auto` just works."""
-    monkeypatch.setattr(wordlist.remote_wordlist, "common",
-                        lambda: iter(["commonpass1", "routeradmin"]))
-    out = tmp_path / "auto_wordlist.txt"
-    path = cli._resolve_wordlist(_wordlist_args(wordlist_out=str(out)))
-    assert path == str(out)
-    body = out.read_text(encoding="utf-8")
-    assert "commonpass1" in body     # the GitHub common source was included
-    assert out.stat().st_size > 0
+def test_source_streams_from_flags() -> None:
+    """With no --wordlist but a source flag, auto returns a factory that streams
+    the built candidates (a fresh iterator each call)."""
+    source = cli._auto_source(_wordlist_args(region="IN", start=9876543210, count=2))
+    assert callable(source)
+    assert "9876543210" in list(source())
+
+
+def test_source_defaults_to_all_sources() -> None:
+    """No file and no flags defaults to EVERY source: common/default keys, the
+    GitHub common list, mangling, and the full regional phone sweep (empty
+    prefix). Returned as a streaming factory so the sweep need not be stored."""
+    source = cli._auto_source(_wordlist_args())
+    assert callable(source)
+    spec = cli._with_default_sources(wordlist.WordlistSpec())
+    assert spec.defaults and spec.github_common and spec.mangle
+    assert spec.phone_prefix == ""     # the whole-region phone sweep is included
 
 
 # --- the audit loop ---------------------------------------------------------
@@ -102,7 +96,7 @@ def test_run_audit_continues_and_summarizes(
            _ap("NetC", "AA:00:00:00:00:03")]
 
     with caplog.at_level("INFO"):
-        rc = cli._run_audit(aps, _audit_args())
+        rc = cli._run_audit(aps, _audit_args(), "wl.txt")
     assert rc == 0
     text = caplog.text
     assert "CRACKED  NetA" in text
@@ -117,7 +111,7 @@ def test_run_audit_missing_suite_aborts(monkeypatch: pytest.MonkeyPatch) -> None
         raise capture.AircrackMissing("aircrack-ng not found")
 
     monkeypatch.setattr(capture, "audit_target", missing)
-    rc = cli._run_audit([_ap("NetA", "AA:00:00:00:00:01")], _audit_args())
+    rc = cli._run_audit([_ap("NetA", "AA:00:00:00:00:01")], _audit_args(), "wl.txt")
     assert rc == 1
 
 
@@ -130,7 +124,7 @@ def test_run_audit_dry_run_skips_capture(monkeypatch: pytest.MonkeyPatch) -> Non
 
     monkeypatch.setattr(capture, "audit_target", forbidden)
     rc = cli._run_audit([_ap("NetA", "AA:00:00:00:00:01")],
-                        _audit_args(dry_run=True))
+                        _audit_args(dry_run=True), "wl.txt")
     assert rc == 0
 
 
@@ -143,10 +137,10 @@ def test_run_audit_unconfirmed_scope_does_nothing(
         raise AssertionError("capture must not run without scope confirmation")
 
     monkeypatch.setattr(capture, "audit_target", forbidden)
-    rc = cli._run_audit([_ap("NetA", "AA:00:00:00:00:01")], _audit_args())
+    rc = cli._run_audit([_ap("NetA", "AA:00:00:00:00:01")], _audit_args(), "wl.txt")
     assert rc == 0
 
 
 def test_run_audit_empty_selection() -> None:
     """Selecting nothing is a clean no-op."""
-    assert cli._run_audit([], _audit_args()) == 0
+    assert cli._run_audit([], _audit_args(), "wl.txt") == 0

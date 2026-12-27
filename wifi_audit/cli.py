@@ -144,12 +144,10 @@ def build_parser() -> argparse.ArgumentParser:
                     help="wireless interface to put into monitor mode "
                          f"(default {_DEFAULT_ADAPTER}, the RTL8821AU adapter)")
     au.add_argument("--wordlist",
-                    help="existing wordlist for aircrack-ng; omit to build one "
-                         "inline from the wordlist flags below")
+                    help="existing wordlist for aircrack-ng; omit to stream one "
+                         "inline from the wordlist flags below (all sources by "
+                         "default)")
     _add_wordlist_source_args(au)
-    au.add_argument("--wordlist-out", default="auto_wordlist.txt",
-                    help="where an inline-built wordlist is written "
-                         "(default auto_wordlist.txt)")
     au.add_argument("--prefix", default="scan", help="scan CSV filename prefix")
     au.add_argument("--seconds", type=int, default=60,
                     help="capture window per selected AP (default 60)")
@@ -246,9 +244,11 @@ def _report_results(results: Sequence[tuple[scan.AP, str | None]]) -> None:
     logger.info("%d of %d handshake(s) cracked.", len(found), len(results))
 
 
-def _run_audit(selected: Sequence[scan.AP], args: argparse.Namespace) -> int:
-    """Attest the selection, then capture and crack every target, continuing
-    past any that fail and reporting a summary at the end."""
+def _run_audit(selected: Sequence[scan.AP], args: argparse.Namespace,
+               source: capture.WordSource) -> int:
+    """Attest the selection, then capture and crack every target with `source`
+    (a wordlist file or a streaming factory), continuing past any that fail and
+    reporting a summary at the end."""
     if not selected:
         logger.info("Nothing selected.")
         return 0
@@ -261,7 +261,7 @@ def _run_audit(selected: Sequence[scan.AP], args: argparse.Namespace) -> int:
     results: list[tuple[scan.AP, str | None]] = []
     for ap in selected:
         try:
-            key = capture.audit_target(ap, args.iface, args.wordlist,
+            key = capture.audit_target(ap, args.iface, source,
                                        args.seconds, args.deauth)
         except AircrackMissing as exc:
             # A missing suite will fail every target, so stop and report it.
@@ -286,12 +286,13 @@ def cmd_pick(args: argparse.Namespace) -> int:
     if not aps:
         logger.error("no access points in %s", args.csv)
         return 1
-    return _run_audit(picker.select_targets(aps), args)
+    return _run_audit(picker.select_targets(aps), args, args.wordlist)
 
 
 def cmd_tui(args: argparse.Namespace) -> int:
     """Live curses target selection and audit."""
-    return _run_audit(tui.select_targets(args.csv, args.refresh), args)
+    return _run_audit(tui.select_targets(args.csv, args.refresh), args,
+                      args.wordlist)
 
 
 def _teardown(monitor: str, keep_monitor: bool) -> None:
@@ -323,48 +324,41 @@ def cmd_scan(args: argparse.Namespace) -> int:
 
 
 def _with_default_sources(spec: WordlistSpec) -> WordlistSpec:
-    """Every finite word source, for when auto is given no --wordlist and no
-    source flags. The unbounded phone sweep is deliberately excluded: auto must
-    fully build the list before it can crack, so an endless sweep would never
-    let cracking start -- add --all-phones / --phone-prefix explicitly for it."""
-    return replace(spec, defaults=True, github_common=True, mangle=True)
+    """Every source, for when auto is given no --wordlist and no flags: all list
+    words plus the full regional phone sweep. Safe as a default only because auto
+    streams candidates into aircrack-ng -- the words are tried first and the
+    unbounded sweep last, so it never has to be stored or finish building."""
+    return replace(spec, defaults=True, github_common=True, mangle=True,
+                   phone_prefix="")
 
 
-def _resolve_wordlist(args: argparse.Namespace) -> str | None:
-    """The wordlist auto will crack with: the file given via --wordlist, or one
-    built inline from the wordlist flags and written to --wordlist-out. With no
-    file and no flags, defaults to all list words. Build errors propagate."""
+def _auto_source(args: argparse.Namespace) -> capture.WordSource:
+    """What auto cracks with: the file given via --wordlist, else a factory that
+    streams candidates built from the wordlist flags (all sources by default).
+    A factory is returned (not an iterator) so each target gets a fresh stream."""
     if args.wordlist:
         return args.wordlist
     spec = _spec_from_args(args)
     if not spec.requests_anything():
         logger.info("no wordlist flags given; defaulting to all list words "
-                    "(--defaults --github-common --mangle)")
+                    "plus the full %s phone sweep", spec.region)
         spec = _with_default_sources(spec)
-    out = Path(args.wordlist_out)
-    with out.open("w") as sink:
-        written = _write_wordlist(spec, sink)
-    if written == 0:
-        logger.error("inline wordlist is empty; widen the wordlist flags")
-        return None
-    logger.info("Built wordlist with %d candidate(s): %s", written, out)
-    return str(out)
+    return lambda: build(spec)
 
 
 def cmd_auto(args: argparse.Namespace) -> int:
-    """One command: build/choose a wordlist, then monitor, background scan,
+    """One command: choose/stream a wordlist, then monitor, background scan,
     select, capture and crack. Root."""
-    try:
-        wordlist = _resolve_wordlist(args)
-    except (MissingDependency, RemoteWordlistError, ValueError) as exc:
-        logger.error("%s", exc)
-        return 1
-    if wordlist is None:
-        logger.error("no wordlist: pass --wordlist FILE, or wordlist flags to "
-                     "build one inline (e.g. --defaults --github-common, "
-                     "--region IN --phone-prefix 98765, --digits 8)")
-        return 2
-    args.wordlist = wordlist
+    source = _auto_source(args)
+    if callable(source):
+        # Force the eager part of the build so a missing dependency or a failed
+        # GitHub fetch surfaces here, not inside the feed thread after the card
+        # is already in monitor mode.
+        try:
+            _prime_source(source)
+        except (MissingDependency, RemoteWordlistError, ValueError) as exc:
+            logger.error("%s", exc)
+            return 1
 
     try:
         monitor = radio.start_monitor(args.iface, kill_interfering=not args.no_kill)
@@ -384,7 +378,7 @@ def cmd_auto(args: argparse.Namespace) -> int:
         scanner.terminate()
         scanner = None
         args.iface = monitor  # capture runs on the monitor interface
-        return _run_audit(selected, args)
+        return _run_audit(selected, args, source)
     except AircrackMissing as exc:
         logger.error("%s", exc)
         return 1
@@ -392,6 +386,19 @@ def cmd_auto(args: argparse.Namespace) -> int:
         if scanner is not None:
             scanner.terminate()
         _teardown(monitor, args.keep_monitor)
+
+
+def _prime_source(source: capture.WordSource) -> None:
+    """Pull one candidate from a streaming source so any build error is raised
+    now. A fresh stream is used for the real crack, so nothing is consumed."""
+    if not callable(source):
+        return
+    gen = source()
+    try:
+        next(gen, None)
+    finally:
+        if hasattr(gen, "close"):
+            gen.close()
 
 
 def _select_managed(csv: str, refresh: float) -> list[scan.AP]:

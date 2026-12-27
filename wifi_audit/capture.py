@@ -5,16 +5,24 @@ needs an injection-capable adapter in monitor mode and an in-scope target.
 """
 from __future__ import annotations
 
+import contextlib
 import logging
 import re
 import subprocess
 import sys
+import threading
 import time
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import IO
 
 from .scan import AP
 
-__all__ = ["capture_and_crack", "audit_target", "AircrackMissing"]
+__all__ = ["capture_and_crack", "audit_target", "WordSource", "AircrackMissing"]
+
+# What to crack with: a wordlist file path, or a factory that yields candidates
+# to stream into aircrack-ng's stdin (so an unbounded sweep need not be stored).
+WordSource = str | Callable[[], Iterator[str]]
 
 logger = logging.getLogger(__name__)
 
@@ -76,14 +84,68 @@ def _crack(cap: Path, bssid: str, wordlist: str) -> str | None:
     return match.group(1) if match else None
 
 
-def audit_target(ap: AP, iface: str, wordlist: str, seconds: int,
+def _feed(stream: IO[str], candidates: Iterator[str]) -> None:
+    """Write each candidate to aircrack-ng's stdin, stopping quietly when it
+    closes the pipe (it exits the moment it finds the key)."""
+    try:
+        for candidate in candidates:
+            stream.write(candidate + "\n")
+        stream.flush()
+    except (BrokenPipeError, OSError):
+        pass  # aircrack-ng exited (key found); stop feeding
+    except Exception as exc:  # a build error mid-stream must not die silently
+        logger.error("wordlist generation stopped early: %s", exc)
+    finally:
+        with contextlib.suppress(OSError):
+            stream.close()
+
+
+def _crack_stream(cap: Path, bssid: str, candidates: Iterator[str]) -> str | None:
+    """Stream `candidates` into `aircrack-ng -w -` instead of a file, so the list
+    is never materialised and may be unbounded. A writer thread feeds stdin while
+    this thread watches stdout for the key. Returns the key, or None if the
+    candidates run out first. Raises AircrackMissing if aircrack-ng is missing."""
+    logger.info("Running aircrack-ng on %s (streaming candidates)", cap)
+    try:
+        proc = subprocess.Popen(
+            ["aircrack-ng", "-w", "-", "-b", bssid, str(cap)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    except FileNotFoundError as exc:
+        raise AircrackMissing("aircrack-ng not found; install aircrack-ng") from exc
+
+    assert proc.stdin is not None and proc.stdout is not None
+    writer = threading.Thread(target=_feed, args=(proc.stdin, candidates),
+                              daemon=True)
+    writer.start()
+    key: str | None = None
+    try:
+        for line in proc.stdout:
+            sys.stdout.write(line)  # keep aircrack-ng's own report visible
+            match = _KEY_FOUND.search(line)
+            if match:
+                key = match.group(1)
+                break
+    finally:
+        with contextlib.suppress(OSError):
+            proc.stdout.close()
+        if proc.poll() is None:
+            proc.terminate()
+        proc.wait()
+        writer.join(timeout=1)
+    return key
+
+
+def audit_target(ap: AP, iface: str, source: WordSource, seconds: int,
                  deauth: int = 0) -> str | None:
-    """Capture a handshake for one AP and try to crack it with `wordlist`.
+    """Capture a handshake for one AP and try to crack it. `source` is a wordlist
+    file path, or a factory yielding candidates to stream into aircrack-ng.
 
     Returns the recovered passphrase, or None if the handshake was not cracked.
     Raises AircrackMissing if the aircrack-ng suite is not installed."""
     cap = _capture_handshake(ap, iface, seconds, deauth)
-    return _crack(cap, ap.bssid, wordlist)
+    if callable(source):
+        return _crack_stream(cap, ap.bssid, source())
+    return _crack(cap, ap.bssid, source)
 
 
 def capture_and_crack(ap: AP, iface: str, wordlist: str, seconds: int,
