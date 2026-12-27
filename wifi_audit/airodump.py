@@ -23,12 +23,17 @@ def csv_path(prefix: str) -> Path:
 def _airodump(*args: str, background: bool) -> subprocess.Popen[bytes]:
     """Start airodump-ng, raising AircrackMissing if the suite is absent.
 
-    When `background` is True its own display is suppressed so a TUI can own
-    the terminal; the CSV is still written."""
+    When `background` is True its own display is suppressed AND it is detached
+    from the terminal: stdin goes to /dev/null and it runs in its own session,
+    so it cannot steal the keystrokes meant for the TUI selector or react to
+    Ctrl-C. The CSV is still written."""
     cmd = ["airodump-ng", *args]
     sink = subprocess.DEVNULL if background else None
     try:
-        return subprocess.Popen(cmd, stdout=sink, stderr=sink)
+        return subprocess.Popen(
+            cmd, stdout=sink, stderr=sink,
+            stdin=subprocess.DEVNULL if background else None,
+            start_new_session=background)
     except FileNotFoundError as exc:
         raise AircrackMissing("airodump-ng not found; run ./install.sh") from exc
 
