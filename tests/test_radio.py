@@ -68,3 +68,16 @@ def test_interface_exists(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(radio, "_iw_dev_types", boom)
     assert not radio.interface_exists("wlan0mon")
+
+
+def test_usb_autosuspend_on(monkeypatch: pytest.MonkeyPatch, tmp_path: object) -> None:
+    """'auto' means autosuspend is on (warn); 'on' means off; a non-USB device or
+    missing file reads as off, so the check never blocks a run."""
+    monkeypatch.setattr(radio, "_NET_SYSFS", tmp_path)
+    power = tmp_path / "wlx0" / "device" / "power"  # type: ignore[operator]
+    power.mkdir(parents=True)
+    (power / "control").write_text("auto\n")
+    assert radio.usb_autosuspend_on("wlx0")
+    (power / "control").write_text("on\n")
+    assert not radio.usb_autosuspend_on("wlx0")
+    assert not radio.usb_autosuspend_on("wlp5s0")  # no such path

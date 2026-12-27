@@ -69,6 +69,9 @@ def _add_audit_args(sub: argparse.ArgumentParser) -> None:
     sub.add_argument("--pmkid", action="store_true",
                      help="clientless PMKID capture (hcxdumptool) instead of a "
                           "handshake; always cracked with hashcat (experimental)")
+    sub.add_argument("--force", action="store_true",
+                     help="attempt WPA3/SAE targets too (expected to fail; SAE "
+                          "has no offline attack) instead of skipping them")
     sub.add_argument("--log", default="scope_attestation.log",
                      help="audit-trail log file")
     sub.add_argument("--dry-run", action="store_true",
@@ -166,6 +169,9 @@ def build_parser() -> argparse.ArgumentParser:
     au.add_argument("--pmkid", action="store_true",
                     help="clientless PMKID capture (hcxdumptool) instead of a "
                          "handshake; always cracked with hashcat (experimental)")
+    au.add_argument("--force", action="store_true",
+                    help="attempt WPA3/SAE targets too (expected to fail; SAE "
+                         "has no offline attack) instead of skipping them")
     au.add_argument("--refresh", type=float, default=2.0,
                     help="seconds between live selector reloads (default 2)")
     au.add_argument("--managed", action="store_true",
@@ -295,11 +301,15 @@ def _run_audit(selected: Sequence[scan.AP], args: argparse.Namespace,
     results: list[tuple[scan.AP, str | None]] = []
     for ap in selected:
         if scan.is_sae_only(ap):
-            logger.warning("%s (%s) is WPA3/SAE: no offline handshake or PMKID "
-                           "attack applies and PMF blocks deauth -- skipping.",
-                           ap.essid, ap.bssid)
-            results.append((ap, None))
-            continue
+            if not args.force:
+                logger.warning("%s (%s) is WPA3/SAE: no offline handshake or "
+                               "PMKID attack applies and PMF blocks deauth -- "
+                               "skipping (use --force to attempt anyway).",
+                               ap.essid, ap.bssid)
+                results.append((ap, None))
+                continue
+            logger.warning("%s (%s) is WPA3/SAE; attempting anyway (--force) -- "
+                           "expected to fail.", ap.essid, ap.bssid)
         if not radio.interface_exists(args.iface):
             logger.error("interface %s is gone (USB reset or power drop?); "
                          "stopping. Replug the adapter and rerun.", args.iface)
@@ -357,8 +367,19 @@ def _teardown(iface: str, monitor: str, strategy: str, keep_monitor: bool) -> No
     radio.restore_interface(iface, strategy)
 
 
+def _warn_if_autosuspend(iface: str) -> None:
+    """Warn (don't block) if the adapter is set to USB autosuspend, the usual
+    cause of a mid-capture 'No such device' drop, with the one-liner to fix it."""
+    if radio.usb_autosuspend_on(iface):
+        logger.warning(
+            "%s has USB autosuspend enabled; it may drop mid-capture. Disable it: "
+            "echo on | sudo tee /sys/class/net/%s/device/power/control",
+            iface, iface)
+
+
 def cmd_scan(args: argparse.Namespace) -> int:
     """Enable monitor mode and run a scan, writing a CSV. Needs root."""
+    _warn_if_autosuspend(args.iface)
     try:
         monitor, strategy = radio.start_monitor(
             args.iface, kill_interfering=not args.no_kill)
@@ -415,6 +436,7 @@ def cmd_auto(args: argparse.Namespace) -> int:
             return 1
 
     iface = args.iface  # keep the original name; args.iface is reused for capture
+    _warn_if_autosuspend(iface)
     try:
         monitor, strategy = radio.start_monitor(
             iface, kill_interfering=not args.no_kill)

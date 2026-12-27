@@ -7,14 +7,19 @@ from __future__ import annotations
 
 import logging
 import subprocess
+from pathlib import Path
 
 __all__ = [
     "MonitorError", "parse_iface_types", "monitor_interfaces",
     "start_monitor", "stop_monitor", "release_interface", "restore_interface",
-    "restore_networking", "interface_exists",
+    "restore_networking", "interface_exists", "usb_autosuspend_on",
 ]
 
 logger = logging.getLogger(__name__)
+
+# Linux exposes each NIC's runtime-PM setting here; 'auto' means the kernel may
+# suspend the device when idle, which flaky USB Wi-Fi adapters do not survive.
+_NET_SYSFS = Path("/sys/class/net")
 
 
 class MonitorError(RuntimeError):
@@ -57,6 +62,18 @@ def interface_exists(iface: str) -> bool:
     try:
         return iface in _iw_dev_types()
     except MonitorError:
+        return False
+
+
+def usb_autosuspend_on(iface: str) -> bool:
+    """True if `iface`'s backing device has USB autosuspend enabled
+    (power/control = 'auto'), the usual reason a USB Wi-Fi adapter drops out
+    mid-capture ('No such device'). False if it is 'on', not a USB device, or the
+    setting cannot be read -- this is only a best-effort warning, never a gate."""
+    control = _NET_SYSFS / iface / "device" / "power" / "control"
+    try:
+        return control.read_text().strip() == "auto"
+    except OSError:
         return False
 
 

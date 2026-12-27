@@ -27,7 +27,8 @@ def _audit_args(**overrides: object) -> argparse.Namespace:
     """An args namespace for the capture/crack stage."""
     base: dict[str, object] = {
         "iface": "wlan0mon", "wordlist": "wl.txt", "seconds": 1, "deauth": 0,
-        "log": "scope.log", "dry_run": False, "hashcat": False, "pmkid": False}
+        "log": "scope.log", "dry_run": False, "hashcat": False, "pmkid": False,
+        "force": False}
     base.update(overrides)
     return argparse.Namespace(**base)
 
@@ -143,6 +144,24 @@ def test_run_audit_unconfirmed_scope_does_nothing(
     monkeypatch.setattr(capture, "audit_target", forbidden)
     rc = cli._run_audit([_ap("NetA", "AA:00:00:00:00:01")], _audit_args(), "wl.txt")
     assert rc == 0
+
+
+def test_run_audit_skips_sae_unless_forced(
+    monkeypatch: pytest.MonkeyPatch) -> None:
+    """A WPA3/SAE AP is skipped by default (never captured) but attempted with
+    --force, so a demo run can still go through the motions."""
+    monkeypatch.setattr(attest, "confirm_scope", lambda sel, log: True)
+    monkeypatch.setattr(cli.radio, "interface_exists", lambda iface: True)
+    attempted: list[str] = []
+    monkeypatch.setattr(capture, "audit_target",
+                        lambda ap, *a, **k: attempted.append(ap.essid))
+    wpa3 = AP("AA:00:00:00:00:09", "6", "-40", "WPA3", "Modern")
+
+    cli._run_audit([wpa3], _audit_args(), "wl.txt")
+    assert attempted == []  # skipped
+
+    cli._run_audit([wpa3], _audit_args(force=True), "wl.txt")
+    assert attempted == ["Modern"]  # forced
 
 
 def test_capture_budget_full_window_with_client() -> None:
