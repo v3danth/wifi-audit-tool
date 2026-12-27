@@ -21,16 +21,102 @@ import contextlib
 import curses
 import os
 import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
 
 from .scan import AP, parse_scan
 
 __all__ = ["select_targets"]
 
 _TOP = 3                      # rows above the AP table: title + column header + gap
-_POLL_MS = 50                # input poll interval; kept short for responsiveness
+_FRAME_MS = 100              # render cadence; getch doubles as the frame clock
+_ESC_DELAY_MS = 25          # don't wait the default 1s after Esc before it registers
+_STALE_AFTER = 4.0          # CSV older than this => the scan looks stopped
+_SPINNER = "|/-\\"          # liveness indicator so the UI never looks frozen
 # React to clicks only. REPORT_MOUSE_POSITION would flood the input queue with
 # motion events and starve keystrokes -- the cause of the a/c/q lag.
 _MOUSE_TOGGLE = curses.BUTTON1_CLICKED | curses.BUTTON1_PRESSED
+
+# Input loop outcomes (a small state machine, kept pure for testing/simulation).
+_CONT, _QUIT, _PROCEED, _REFRESH = range(4)
+
+
+@dataclass
+class _Model:
+    """Everything the selector shows and mutates in response to a keystroke.
+    Pure data so the input handling can be unit-tested and user-simulated
+    without a terminal."""
+
+    aps: list[AP]
+    cursor: int = 0
+    selected: set[str] = field(default_factory=set)
+
+
+def _move_down(model: _Model) -> int:
+    """Move the cursor down one row, stopping at the last AP."""
+    if model.aps:
+        model.cursor = min(len(model.aps) - 1, model.cursor + 1)
+    return _CONT
+
+
+def _move_up(model: _Model) -> int:
+    """Move the cursor up one row, stopping at the first AP."""
+    model.cursor = max(0, model.cursor - 1)
+    return _CONT
+
+
+def _toggle_cursor(model: _Model) -> int:
+    """Toggle selection of the AP under the cursor."""
+    if model.aps:
+        _toggle(model.selected, model.aps[model.cursor].bssid)
+    return _CONT
+
+
+def _select_all(model: _Model) -> int:
+    """Select every AP in the table."""
+    model.selected.update(ap.bssid for ap in model.aps)
+    return _CONT
+
+
+def _clear(model: _Model) -> int:
+    """Clear the whole selection."""
+    model.selected.clear()
+    return _CONT
+
+
+def _enter(model: _Model) -> int:
+    """Proceed with the selection, or do nothing if none is chosen yet."""
+    return _PROCEED if model.selected else _CONT
+
+
+def _quit(_model: _Model) -> int:
+    return _QUIT
+
+
+def _request_refresh(_model: _Model) -> int:
+    return _REFRESH
+
+
+# Keystroke -> handler: an O(1) dispatch table (a "switch" kept as data), rather
+# than an if/elif chain. Several keys may share one handler (q/Esc, Enter forms,
+# arrows and vi keys). Mouse is handled by the loop, which has the click geometry.
+_KEY_ACTIONS: dict[int, Callable[[_Model], int]] = {
+    ord("q"): _quit, 27: _quit,                               # q / Esc
+    curses.KEY_DOWN: _move_down, ord("j"): _move_down,
+    curses.KEY_UP: _move_up, ord("k"): _move_up,
+    ord(" "): _toggle_cursor,
+    ord("a"): _select_all,
+    ord("c"): _clear,
+    ord("r"): _request_refresh,
+    curses.KEY_ENTER: _enter, 10: _enter, 13: _enter,         # Enter forms
+}
+
+
+def _apply_key(model: _Model, key: int) -> int:
+    """Apply one keystroke via the dispatch table, returning the loop outcome.
+    An unbound key is a clean no-op (_CONT)."""
+    handler = _KEY_ACTIONS.get(key)
+    return handler(model) if handler is not None else _CONT
 
 
 def _load(csv_path: str) -> list[AP]:
@@ -80,18 +166,32 @@ def _scroll_start(cursor: int, visible: int) -> int:
     return max(0, cursor - visible + 1) if cursor >= visible else 0
 
 
-def _draw(stdscr: curses.window, aps: list[AP], selected: set[str],
-          cursor: int) -> int:
-    """Render one frame and return the scroll offset (needed to map a mouse
-    click back to a row). Called only when something changed."""
+def _status(aps_count: int, selected_count: int, age: float | None,
+            spin: str) -> str:
+    """The live status line: a spinner and scan freshness so the UI visibly
+    shows it is working, never a frozen screen. `age` is seconds since the CSV
+    last changed, or None if it is not there yet."""
+    if age is None:
+        state = f"{spin} waiting for scan -- is airodump-ng running?"
+    elif age <= _STALE_AFTER:
+        state = f"{spin} scanning (updated {age:.0f}s ago)"
+    else:
+        state = f"! scan idle for {age:.0f}s -- is airodump-ng still running?"
+    return f" {state}   ·   {aps_count} APs  ·  {selected_count} selected "
+
+
+def _draw(stdscr: curses.window, model: _Model, age: float | None,
+          spin: str) -> int:
+    """Render one frame and return the scroll offset (needed to map a mouse click
+    back to a row). Cheap enough to call every frame: curses diffs the update."""
     stdscr.erase()
     h, w = stdscr.getmaxyx()
+    aps, selected, cursor = model.aps, model.selected, model.cursor
 
     title = " wifi-audit  ·  live target selector  (AUTHORIZED networks only) "
     _hline(stdscr, 0, title, w, curses.color_pair(3) | curses.A_BOLD)
-    colhdr = (f" {'sel':>3} {'#':>3}  {'BSSID':<18} {'CH':>3} "
-              f"{'PWR':>4}  {'ENC':<8} ESSID")
-    _hline(stdscr, 1, colhdr, w, curses.A_UNDERLINE)
+    _hline(stdscr, 1, _status(len(aps), len(selected), age, spin), w,
+           curses.color_pair(4))
 
     visible = max(1, h - _TOP - 2)
     start = _scroll_start(cursor, visible)
@@ -107,14 +207,7 @@ def _draw(stdscr: curses.window, aps: list[AP], selected: set[str],
             attr = curses.color_pair(2)
         _hline(stdscr, _TOP + (i - start), line, w, attr)
 
-    if not aps:
-        with contextlib.suppress(curses.error):
-            stdscr.addnstr(_TOP, 2, "Waiting for networks... "
-                           "(is airodump-ng writing this CSV?)", max(0, w - 4),
-                           curses.color_pair(4))
-
-    foot1 = (f" {len(aps)} APs  ·  {len(selected)} selected   "
-             f"[Space/click] toggle  [a] all  [c] clear  [r] refresh")
+    foot1 = " [Space/click] toggle   [a] all   [c] clear   [r] refresh"
     foot2 = " [Enter] proceed with selected   [q/Esc] quit"
     _hline(stdscr, h - 2, foot1, w, curses.color_pair(4))
     _hline(stdscr, h - 1, foot2, w, curses.color_pair(4))
@@ -122,78 +215,79 @@ def _draw(stdscr: curses.window, aps: list[AP], selected: set[str],
     return start
 
 
+def _chosen(model: _Model) -> list[AP]:
+    """The selected APs, in table order."""
+    return [ap for ap in model.aps if ap.bssid in model.selected]
+
+
+def _handle_mouse(stdscr: curses.window, model: _Model, start: int) -> None:
+    """Move the cursor to a clicked row and toggle it on a button press."""
+    with contextlib.suppress(curses.error):
+        _id, _mx, my, _z, bstate = curses.getmouse()
+        row = start + (my - _TOP)
+        if 0 <= row < len(model.aps):
+            model.cursor = row
+            if bstate & _MOUSE_TOGGLE:
+                _toggle(model.selected, model.aps[row].bssid)
+
+
 def _run_ui(stdscr: curses.window, csv_path: str,
             refresh: float) -> list[AP] | None:
     curses.curs_set(0)
     curses.use_default_colors()
     with contextlib.suppress(curses.error):
+        curses.set_escdelay(_ESC_DELAY_MS)
+    with contextlib.suppress(curses.error):
         curses.mousemask(_MOUSE_TOGGLE)
-    stdscr.nodelay(True)
-    stdscr.timeout(_POLL_MS)          # poll input often; CSV reload is gated below
+    # getch blocks at most one frame, returning instantly when a key is ready;
+    # that frame tick also animates the spinner. Draining is non-blocking.
+    stdscr.timeout(_FRAME_MS)
     _init_colors()
 
-    aps: list[AP] = _load(csv_path)
-    selected: set[str] = set()        # BSSIDs
-    cursor = 0
+    model = _Model(aps=_load(csv_path))
     start = 0
     last_load = 0.0
     last_mtime = -2.0
-    dirty = True
 
     while True:
+        # Input: one blocking (<= one frame) read, then drain the rest with no
+        # wait. One event per redraw was what let input pile up and feel laggy.
+        try:
+            key = stdscr.getch()
+        except KeyboardInterrupt:
+            return None
+        if key != -1:
+            stdscr.nodelay(True)
+            while key != -1:
+                if key == curses.KEY_MOUSE:
+                    _handle_mouse(stdscr, model, start)
+                else:
+                    outcome = _apply_key(model, key)
+                    if outcome == _QUIT:
+                        return None
+                    if outcome == _PROCEED:
+                        return _chosen(model)
+                    if outcome == _REFRESH:
+                        last_load = 0.0
+                        last_mtime = -2.0
+                key = stdscr.getch()
+            stdscr.nodelay(False)
+            stdscr.timeout(_FRAME_MS)
+
         now = time.time()
         if now - last_load >= refresh:
             last_load = now
             mtime = _mtime(csv_path)
-            if mtime != last_mtime:    # reparse only when the file really changed
+            if mtime != last_mtime:          # reparse only when the file changed
                 last_mtime = mtime
                 if fresh := _load(csv_path):
-                    aps = fresh
-                    dirty = True
-        if aps:
-            cursor = max(0, min(cursor, len(aps) - 1))
+                    model.aps = fresh
+        if model.aps:
+            model.cursor = max(0, min(model.cursor, len(model.aps) - 1))
 
-        if dirty:
-            start = _draw(stdscr, aps, selected, cursor)
-            dirty = False
-
-        # Drain the whole input queue this frame, then redraw once. Processing
-        # one event per redraw is what let mouse-motion events starve keystrokes.
-        try:
-            ch = stdscr.getch()
-        except KeyboardInterrupt:
-            return None
-        if ch == -1:
-            continue                   # idle: no redraw, no busy loop
-        while ch != -1:
-            if ch in (ord("q"), 27):                   # q or Esc
-                return None
-            elif ch in (curses.KEY_DOWN, ord("j")):
-                cursor = min(len(aps) - 1, cursor + 1) if aps else 0
-            elif ch in (curses.KEY_UP, ord("k")):
-                cursor = max(0, cursor - 1)
-            elif ch == ord(" ") and aps:
-                _toggle(selected, aps[cursor].bssid)
-            elif ch == ord("a"):
-                selected.update(ap.bssid for ap in aps)
-            elif ch == ord("c"):
-                selected.clear()
-            elif ch == ord("r"):
-                last_load = 0.0
-                last_mtime = -2.0                      # force a reparse next tick
-            elif ch in (curses.KEY_ENTER, 10, 13):
-                if selected:
-                    return [ap for ap in aps if ap.bssid in selected]
-            elif ch == curses.KEY_MOUSE:
-                with contextlib.suppress(curses.error):
-                    _id, _mx, my, _z, bstate = curses.getmouse()
-                    row = start + (my - _TOP)
-                    if 0 <= row < len(aps):
-                        cursor = row
-                        if bstate & _MOUSE_TOGGLE:
-                            _toggle(selected, aps[row].bssid)
-            ch = stdscr.getch()
-        dirty = True
+        age = None if last_mtime < 0 else max(0.0, now - last_mtime)
+        spin = _SPINNER[int(now / (_FRAME_MS / 1000)) % len(_SPINNER)]
+        start = _draw(stdscr, model, age, spin)
 
 
 def select_targets(csv_path: str, refresh: float = 2.0) -> list[AP]:
