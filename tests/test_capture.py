@@ -86,6 +86,59 @@ def test_audit_target_factory_source_streams(
     assert seen["candidates"] == ["aaaaaaaa", "bbbbbbbb"]
 
 
+@pytest.mark.parametrize("output,expected", [
+    ("   1  AA:BB:CC:DD:EE:FF  TestNet   WPA (1 handshake)", True),
+    ("   1  aa:bb:cc:dd:ee:ff  TestNet   WPA (1 handshake)", True),   # case
+    ("   1  AA:BB:CC:DD:EE:FF  TestNet   WPA (0 handshake)", True),   # names it + word
+    ("   1  AA:BB:CC:DD:EE:FF  TestNet   WPA", False),                # no handshake word
+    ("   1  11:22:33:44:55:66  Other     WPA (1 handshake)", False),  # other AP
+    ("", False),
+])
+def test_has_handshake_parsing(output: str, expected: bool) -> None:
+    """Handshake detection keys off the target BSSID appearing on a line that
+    also mentions a handshake."""
+    assert capture._has_handshake(output, _AP.bssid) is expected
+
+
+def test_handshake_captured_missing_cap_is_false(tmp_path: Path) -> None:
+    """No capture file yet means keep capturing, never crash."""
+    assert capture._handshake_captured(tmp_path / "nope.cap", _AP.bssid) is False
+
+
+def test_capture_stops_early_on_handshake(
+    monkeypatch: pytest.MonkeyPatch) -> None:
+    """Capture terminates airodump as soon as the handshake is detected, instead
+    of waiting out the full window."""
+    class FakeDump:
+        def __init__(self) -> None:
+            self.polls = 0
+            self.terminated = False
+
+        def wait(self, timeout: float) -> int:
+            self.polls += 1
+            raise subprocess.TimeoutExpired("airodump-ng", timeout)
+
+        def poll(self) -> int | None:
+            return None if not self.terminated else 0
+
+        def terminate(self) -> None:
+            self.terminated = True
+
+    fake = FakeDump()
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: fake)
+    # Handshake shows up on the second poll.
+    seen = {"n": 0}
+
+    def detector(cap: Path, bssid: str) -> bool:
+        seen["n"] += 1
+        return seen["n"] >= 2
+
+    monkeypatch.setattr(capture, "_handshake_captured", detector)
+    capture._capture_handshake(_AP, "wlan0mon", seconds=300, deauth=0)
+    assert fake.terminated
+    assert seen["n"] == 2            # stopped right after detection, not at 300s
+
+
 def _fake_aircrack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Put a fake aircrack-ng on PATH that reads candidates from stdin and prints
     the KEY FOUND banner when it sees the line 'winner'."""
