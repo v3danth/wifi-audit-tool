@@ -66,6 +66,9 @@ def _add_audit_args(sub: argparse.ArgumentParser) -> None:
     sub.add_argument("--hashcat", action="store_true",
                      help="crack on GPU with hashcat mode 22000 "
                           "(needs hashcat + hcxtools; falls back to aircrack-ng)")
+    sub.add_argument("--pmkid", action="store_true",
+                     help="clientless PMKID capture (hcxdumptool) instead of a "
+                          "handshake; always cracked with hashcat (experimental)")
     sub.add_argument("--log", default="scope_attestation.log",
                      help="audit-trail log file")
     sub.add_argument("--dry-run", action="store_true",
@@ -160,6 +163,9 @@ def build_parser() -> argparse.ArgumentParser:
     au.add_argument("--hashcat", action="store_true",
                     help="crack on GPU with hashcat mode 22000 "
                          "(needs hashcat + hcxtools; falls back to aircrack-ng)")
+    au.add_argument("--pmkid", action="store_true",
+                    help="clientless PMKID capture (hcxdumptool) instead of a "
+                         "handshake; always cracked with hashcat (experimental)")
     au.add_argument("--refresh", type=float, default=2.0,
                     help="seconds between live selector reloads (default 2)")
     au.add_argument("--managed", action="store_true",
@@ -272,7 +278,8 @@ def _run_audit(selected: Sequence[scan.AP], args: argparse.Namespace,
         client = scan.client_for(clients, ap.bssid)
         try:
             key = capture.audit_target(ap, args.iface, source, args.seconds,
-                                       args.deauth, client, args.hashcat)
+                                       args.deauth, client, args.hashcat,
+                                       args.pmkid)
         except AircrackMissing as exc:
             # A missing suite will fail every target, so stop and report it.
             logger.error("%s", exc)

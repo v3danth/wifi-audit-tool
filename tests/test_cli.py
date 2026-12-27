@@ -27,7 +27,7 @@ def _audit_args(**overrides: object) -> argparse.Namespace:
     """An args namespace for the capture/crack stage."""
     base: dict[str, object] = {
         "iface": "wlan0mon", "wordlist": "wl.txt", "seconds": 1, "deauth": 0,
-        "log": "scope.log", "dry_run": False, "hashcat": False}
+        "log": "scope.log", "dry_run": False, "hashcat": False, "pmkid": False}
     base.update(overrides)
     return argparse.Namespace(**base)
 
@@ -86,7 +86,8 @@ def test_run_audit_continues_and_summarizes(
     cracked = {"NetA": "foundkey1"}
 
     def fake_audit(ap: AP, iface: str, wl: str, secs: int, deauth: int = 0,
-                   client: str | None = None, use_hashcat: bool = False) -> str:
+                   client: str | None = None, use_hashcat: bool = False,
+                   use_pmkid: bool = False) -> str:
         if ap.essid == "NetB":
             raise OSError("adapter vanished")
         return cracked.get(ap.essid)  # type: ignore[return-value]
