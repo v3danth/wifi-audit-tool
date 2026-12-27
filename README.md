@@ -32,10 +32,32 @@ pip install -e .          # or run via: python3 -m wifi_audit.cli
 
 ## Usage
 
+### One continuous flow (recommended)
+
+`auto` runs the whole pipeline in one command — build the wordlist, enable
+monitor mode, scan, let you pick in-scope targets, capture a handshake each, and
+crack — then prints a summary of which keys were recovered. It needs root:
+
+```bash
+sudo wifi-audit auto --iface wlan0 --deauth 5 \
+    --defaults --github-common --region US --start 4155550100 --count 100
+```
+
+The wordlist is built inline from the same flags the `wordlist` command takes
+(`--defaults`, `--github-common`, `--region/--start/--count`, `--phone-prefix`,
+`--digits`, `--ssid`, `--bssid`, ...) and written to `auto_wordlist.txt`. To use
+a list you already have, pass `--wordlist wl.txt` instead and omit the build
+flags. `--github-common` pulls a common-password list from SecLists on GitHub
+(cached after the first download). Use `--dry-run` to log a selection without
+capturing, and `--managed` for the text picker instead of the live TUI.
+
+### Step by step
+
 **1. Build a wordlist** (e.g. phone-number candidates for your own audit):
 
 ```bash
 wifi-audit wordlist --region US --start 4155550100 --count 100 -o wl.txt
+wifi-audit wordlist --defaults --github-common -o wl.txt   # + common list from GitHub
 ```
 
 **2. Scan** into a CSV with airodump-ng:

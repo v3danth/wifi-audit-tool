@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import dataclass
 
-from . import common_passwords, phone_numbers, router_formats
+from . import common_passwords, phone_numbers, remote_wordlist, router_formats
 from .wpa import is_valid_key
 
 __all__ = ["WordlistSpec", "build"]
@@ -23,6 +23,7 @@ class WordlistSpec:
     start: int | None = None
     count: int = 1
     defaults: bool = False
+    github_common: bool = False
     ssids: tuple[str, ...] = ()
     bssids: tuple[str, ...] = ()
     hex_style: bool = False
@@ -34,8 +35,8 @@ class WordlistSpec:
 
     def requests_anything(self) -> bool:
         """True if the spec asks for at least one candidate source."""
-        return any((self.start is not None, self.defaults, self.ssids,
-                    self.bssids, self.hex_style, self.digits,
+        return any((self.start is not None, self.defaults, self.github_common,
+                    self.ssids, self.bssids, self.hex_style, self.digits,
                     self.phone_prefix is not None))
 
 
@@ -46,6 +47,8 @@ def _word_sources(spec: WordlistSpec) -> Iterator[str]:
         yield from phone_numbers.phone_candidates(spec.region, spec.start, spec.count)
     if spec.defaults:
         yield from common_passwords.all_common()
+    if spec.github_common:
+        yield from remote_wordlist.common()
     for ssid in spec.ssids:
         yield from common_passwords.with_ssid_variants(ssid)
     for bssid in spec.bssids:

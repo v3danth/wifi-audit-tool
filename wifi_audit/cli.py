@@ -21,6 +21,7 @@ from . import __version__, airodump, attest, capture, picker, radio, scan, tui
 from .capture import AircrackMissing
 from .phone_numbers import MissingDependency
 from .radio import MonitorError
+from .remote_wordlist import RemoteWordlistError
 from .wordlist import WordlistSpec, build
 
 logger = logging.getLogger(__name__)
@@ -32,6 +33,8 @@ examples:
   wifi-audit wordlist --digits 8 --digit-prefix 98 -o - | aircrack-ng -w - cap-01.cap
   wifi-audit scan --iface wlan0                                   # needs sudo
   wifi-audit auto --iface wlan0 --wordlist wl.txt --deauth 5      # end to end, sudo
+  wifi-audit auto --iface wlan0 --defaults --github-common \\
+                  --region IN --phone-prefix 98765 --deauth 5     # builds the list inline
   wifi-audit pick scan-01.csv --iface wlan0mon --wordlist wl.txt --deauth 5
   wifi-audit tui  scan-01.csv --iface wlan0mon --wordlist wl.txt
 
@@ -59,6 +62,42 @@ def _add_audit_args(sub: argparse.ArgumentParser) -> None:
                      help="select and log only; do not capture or crack")
 
 
+def _add_wordlist_source_args(sub: argparse.ArgumentParser) -> None:
+    """Candidate-source flags shared by the wordlist and auto subcommands
+    (everything that shapes a WordlistSpec; not the output destination)."""
+    sub.add_argument("--region", default="US",
+                     help="ISO region for phone numbers (US, IN, GB, ...)")
+    sub.add_argument("--start", type=int, help="first national phone number")
+    sub.add_argument("--count", type=int, default=1,
+                     help="consecutive phone numbers to expand (default 1)")
+    sub.add_argument("--defaults", action="store_true",
+                     help="include common weak and router/vendor default keys")
+    sub.add_argument("--github-common", action="store_true",
+                     help="include a common-password list fetched from GitHub "
+                          "(SecLists, cached after first download)")
+    sub.add_argument("--ssid", action="append", default=[], metavar="NAME",
+                     help="add candidates from a Wi-Fi name (repeatable)")
+    sub.add_argument("--bssid", action="append", default=[], metavar="MAC",
+                     help="derive MAC-based default keys from a BSSID (repeatable)")
+    sub.add_argument("--hex-style", action="store_true",
+                     help="add uppercase-hex factory-key shapes")
+    sub.add_argument("--digits", type=int, metavar="N",
+                     help="all N-digit numeric router keys (8=100M; stream with -o -)")
+    sub.add_argument("--digit-prefix", default="",
+                     help="fix leading digits for --digits to shrink the space")
+    sub.add_argument("--phone-prefix", metavar="DIGITS",
+                     help="sweep ALL valid phone numbers under this prefix "
+                          "(with --region); e.g. --region IN --phone-prefix 98765")
+    sub.add_argument("--all-phones", action="store_true",
+                     help="sweep EVERY valid number in the region (no prefix); "
+                          "huge and slow -- prefer --phone-prefix")
+    sub.add_argument("--phone-length", type=int, metavar="N",
+                     help="national-number length for --phone-prefix "
+                          "(default: inferred from the region)")
+    sub.add_argument("--mangle", action="store_true",
+                     help="add case/leetspeak/suffix format variants")
+
+
 def build_parser() -> argparse.ArgumentParser:
     """The full argument parser, with one subparser per command."""
     parser = argparse.ArgumentParser(
@@ -69,34 +108,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command")
 
     wl = sub.add_parser("wordlist", help="generate a WPA2 candidate wordlist")
-    wl.add_argument("--region", default="US",
-                    help="ISO region for phone numbers (US, IN, GB, ...)")
-    wl.add_argument("--start", type=int, help="first national phone number")
-    wl.add_argument("--count", type=int, default=1,
-                    help="consecutive phone numbers to expand (default 1)")
-    wl.add_argument("--defaults", action="store_true",
-                    help="include common weak and router/vendor default keys")
-    wl.add_argument("--ssid", action="append", default=[], metavar="NAME",
-                    help="add candidates from a Wi-Fi name (repeatable)")
-    wl.add_argument("--bssid", action="append", default=[], metavar="MAC",
-                    help="derive MAC-based default keys from a BSSID (repeatable)")
-    wl.add_argument("--hex-style", action="store_true",
-                    help="add uppercase-hex factory-key shapes")
-    wl.add_argument("--digits", type=int, metavar="N",
-                    help="all N-digit numeric router keys (8=100M; stream with -o -)")
-    wl.add_argument("--digit-prefix", default="",
-                    help="fix leading digits for --digits to shrink the space")
-    wl.add_argument("--phone-prefix", metavar="DIGITS",
-                    help="sweep ALL valid phone numbers under this prefix "
-                         "(with --region); e.g. --region IN --phone-prefix 98765")
-    wl.add_argument("--all-phones", action="store_true",
-                    help="sweep EVERY valid number in the region (no prefix); "
-                         "huge and slow -- prefer --phone-prefix")
-    wl.add_argument("--phone-length", type=int, metavar="N",
-                    help="national-number length for --phone-prefix "
-                         "(default: inferred from the region)")
-    wl.add_argument("--mangle", action="store_true",
-                    help="add case/leetspeak/suffix format variants")
+    _add_wordlist_source_args(wl)
     wl.add_argument("-o", "--out", default="phone_wordlist.txt",
                     help="output file, or '-' for stdout")
 
@@ -122,7 +134,13 @@ def build_parser() -> argparse.ArgumentParser:
     au = sub.add_parser("auto", help="monitor, scan, select, capture and crack (sudo)")
     au.add_argument("--iface", default="wlan0",
                     help="wireless interface to put into monitor mode")
-    au.add_argument("--wordlist", required=True, help="wordlist for aircrack-ng")
+    au.add_argument("--wordlist",
+                    help="existing wordlist for aircrack-ng; omit to build one "
+                         "inline from the wordlist flags below")
+    _add_wordlist_source_args(au)
+    au.add_argument("--wordlist-out", default="auto_wordlist.txt",
+                    help="where an inline-built wordlist is written "
+                         "(default auto_wordlist.txt)")
     au.add_argument("--prefix", default="scan", help="scan CSV filename prefix")
     au.add_argument("--seconds", type=int, default=60,
                     help="capture window per selected AP (default 60)")
@@ -151,11 +169,23 @@ def _spec_from_args(args: argparse.Namespace) -> WordlistSpec:
         phone_prefix = ""  # empty prefix == sweep the whole region
     return WordlistSpec(
         region=args.region, start=args.start, count=args.count,
-        defaults=args.defaults, ssids=tuple(args.ssid), bssids=tuple(args.bssid),
+        defaults=args.defaults, github_common=args.github_common,
+        ssids=tuple(args.ssid), bssids=tuple(args.bssid),
         hex_style=args.hex_style, digits=args.digits,
         digit_prefix=args.digit_prefix, phone_prefix=phone_prefix,
         phone_length=args.phone_length, mangle=args.mangle,
     )
+
+
+def _write_wordlist(spec: WordlistSpec, sink: IO[str]) -> int:
+    """Stream the spec's candidates into `sink`, returning how many were written.
+    Propagates build errors (MissingDependency, RemoteWordlistError, ValueError)
+    to the caller."""
+    written = 0
+    for candidate in build(spec):
+        sink.write(candidate + "\n")
+        written += 1
+    return written
 
 
 def cmd_wordlist(args: argparse.Namespace) -> int:
@@ -176,10 +206,8 @@ def cmd_wordlist(args: argparse.Namespace) -> int:
     sink: IO[str] = sys.stdout if to_stdout else Path(args.out).open("w")  # noqa: SIM115
     written = 0
     try:
-        for candidate in build(spec):
-            sink.write(candidate + "\n")
-            written += 1
-    except (MissingDependency, ValueError) as exc:
+        written = _write_wordlist(spec, sink)
+    except (MissingDependency, RemoteWordlistError, ValueError) as exc:
         logger.error("%s", exc)
         return 1
     finally:
@@ -195,8 +223,22 @@ def cmd_wordlist(args: argparse.Namespace) -> int:
     return 0
 
 
+def _report_results(results: Sequence[tuple[scan.AP, str | None]]) -> None:
+    """Log a final summary of which targets were cracked."""
+    found = [(ap, key) for ap, key in results if key is not None]
+    logger.info("")
+    logger.info("=== Audit summary: %d target(s) ===", len(results))
+    for ap, key in results:
+        if key is not None:
+            logger.info("  CRACKED  %s (%s)  key: %s", ap.essid, ap.bssid, key)
+        else:
+            logger.info("  no key   %s (%s)", ap.essid, ap.bssid)
+    logger.info("%d of %d handshake(s) cracked.", len(found), len(results))
+
+
 def _run_audit(selected: Sequence[scan.AP], args: argparse.Namespace) -> int:
-    """Attest the selection, then capture and crack each target."""
+    """Attest the selection, then capture and crack every target, continuing
+    past any that fail and reporting a summary at the end."""
     if not selected:
         logger.info("Nothing selected.")
         return 0
@@ -205,13 +247,22 @@ def _run_audit(selected: Sequence[scan.AP], args: argparse.Namespace) -> int:
     if args.dry_run:
         logger.info("Dry run: selection logged, no capture performed.")
         return 0
-    try:
-        for ap in selected:
-            capture.capture_and_crack(ap, args.iface, args.wordlist,
-                                      args.seconds, args.deauth)
-    except AircrackMissing as exc:
-        logger.error("%s", exc)
-        return 1
+
+    results: list[tuple[scan.AP, str | None]] = []
+    for ap in selected:
+        try:
+            key = capture.audit_target(ap, args.iface, args.wordlist,
+                                       args.seconds, args.deauth)
+        except AircrackMissing as exc:
+            # A missing suite will fail every target, so stop and report it.
+            logger.error("%s", exc)
+            return 1
+        except (OSError, subprocess.SubprocessError) as exc:
+            logger.error("auditing %s (%s) failed: %s", ap.essid, ap.bssid, exc)
+            key = None
+        results.append((ap, key))
+
+    _report_results(results)
     return 0
 
 
@@ -261,8 +312,40 @@ def cmd_scan(args: argparse.Namespace) -> int:
     return 0
 
 
+def _resolve_wordlist(args: argparse.Namespace) -> str | None:
+    """The wordlist auto will crack with: the file given via --wordlist, or one
+    built inline from the wordlist flags and written to --wordlist-out. Returns
+    None if neither a file nor any source was provided. Build errors propagate."""
+    if args.wordlist:
+        return args.wordlist
+    spec = _spec_from_args(args)
+    if not spec.requests_anything():
+        return None
+    out = Path(args.wordlist_out)
+    with out.open("w") as sink:
+        written = _write_wordlist(spec, sink)
+    if written == 0:
+        logger.error("inline wordlist is empty; widen the wordlist flags")
+        return None
+    logger.info("Built wordlist with %d candidate(s): %s", written, out)
+    return str(out)
+
+
 def cmd_auto(args: argparse.Namespace) -> int:
-    """One command: monitor, background scan, select, capture and crack. Root."""
+    """One command: build/choose a wordlist, then monitor, background scan,
+    select, capture and crack. Root."""
+    try:
+        wordlist = _resolve_wordlist(args)
+    except (MissingDependency, RemoteWordlistError, ValueError) as exc:
+        logger.error("%s", exc)
+        return 1
+    if wordlist is None:
+        logger.error("no wordlist: pass --wordlist FILE, or wordlist flags to "
+                     "build one inline (e.g. --defaults --github-common, "
+                     "--region IN --phone-prefix 98765, --digits 8)")
+        return 2
+    args.wordlist = wordlist
+
     try:
         monitor = radio.start_monitor(args.iface, kill_interfering=not args.no_kill)
     except MonitorError as exc:
