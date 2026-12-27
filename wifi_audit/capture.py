@@ -181,14 +181,22 @@ def _crack_stream(cap: Path, bssid: str, candidates: Iterator[str]) -> str | Non
 
 
 def audit_target(ap: AP, iface: str, source: WordSource, seconds: int,
-                 deauth: int = 0, client: str | None = None) -> str | None:
+                 deauth: int = 0, client: str | None = None,
+                 use_hashcat: bool = False) -> str | None:
     """Capture a handshake for one AP and try to crack it. `source` is a wordlist
-    file path, or a factory yielding candidates to stream into aircrack-ng.
+    file path, or a factory yielding candidates to stream into the cracker.
     `client` is an associated station to deauth directly (more reliable).
+    `use_hashcat` cracks on the GPU (hashcat mode 22000) when the toolchain is
+    present, falling back to aircrack-ng otherwise.
 
     Returns the recovered passphrase, or None if the handshake was not cracked.
     Raises AircrackMissing if the aircrack-ng suite is not installed."""
     cap = _capture_handshake(ap, iface, seconds, deauth, client)
+    if use_hashcat:
+        from . import hashcat  # lazy: hashcat imports this module
+        if hashcat.available():
+            return hashcat.audit_capture(cap, source)
+        logger.warning("hashcat/hcxtools not installed; using aircrack-ng instead")
     if callable(source):
         return _crack_stream(cap, ap.bssid, source())
     return _crack(cap, ap.bssid, source)
