@@ -59,6 +59,23 @@ flags. `--github-common` pulls a common-password list from SecLists on GitHub
 (cached after the first download). Use `--dry-run` to log a selection without
 capturing, and `--managed` for the text picker instead of the live TUI.
 
+### Speed and capture options
+
+- **Early-stop capture**: capture terminates the moment a usable handshake is
+  seen (checked every few seconds), instead of waiting out the full `--seconds`
+  window — typically a few seconds rather than 60.
+- **Targeted deauth**: when an associated client is seen in the scan's station
+  table, the deauth is aimed at that client (more reliable than broadcast).
+- **`--hashcat`**: crack on the GPU with hashcat mode 22000 (via `hcxpcapngtool`)
+  — far faster than CPU aircrack-ng. Falls back to aircrack-ng if the tools are
+  missing. Needs `hashcat` + `hcxtools`.
+- **`--pmkid`** (experimental): capture a clientless PMKID with `hcxdumptool`
+  (no client, no deauth) and crack it with hashcat. Needs `hcxdumptool` +
+  `hashcat` + `hcxtools`; driver support (incl. RTL8821AU) varies by version.
+
+The live selector itself is a fixed-cadence render loop with non-blocking input
+and a status spinner showing scan freshness, so it stays responsive.
+
 ### Step by step
 
 **1. Build a wordlist** (e.g. phone-number candidates for your own audit):
