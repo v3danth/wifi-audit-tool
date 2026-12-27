@@ -5,7 +5,8 @@ import csv
 from dataclasses import dataclass
 from pathlib import Path
 
-__all__ = ["AP", "Client", "parse_scan", "parse_clients", "client_for"]
+__all__ = ["AP", "Client", "parse_scan", "parse_clients", "client_for",
+           "is_sae_only"]
 
 # airodump-ng CSV layout: the AP table starts after a "BSSID" header row and
 # ends where the client table ("Station MAC") begins.
@@ -101,3 +102,12 @@ def client_for(clients: list[Client], bssid: str) -> str | None:
         if client.bssid.lower() == needle and client.bssid != _NOT_ASSOCIATED:
             return client.station
     return None
+
+
+def is_sae_only(ap: AP) -> bool:
+    """True if the AP is WPA3/SAE-only, which this tool cannot crack: SAE resists
+    offline dictionary attacks and has no PMKID attack, and WPA3's mandatory PMF
+    rejects deauth. A WPA2/WPA3 transition AP still exposes a crackable WPA2
+    handshake, so it is not skipped."""
+    privacy = ap.privacy.upper()
+    return ("WPA3" in privacy or "SAE" in privacy) and "WPA2" not in privacy

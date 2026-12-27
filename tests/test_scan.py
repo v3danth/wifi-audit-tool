@@ -54,3 +54,17 @@ def test_client_for_finds_associated_station(tmp_path: Path) -> None:
     assert scan.client_for(clients, "aa:bb:cc:dd:ee:ff") == "DE:AD:BE:EF:00:01"
     assert scan.client_for(clients, "11:22:33:44:55:66") is None  # no client
     assert scan.client_for([], "AA:BB:CC:DD:EE:FF") is None
+
+
+def _ap(privacy: str) -> scan.AP:
+    return scan.AP("AA:BB:CC:DD:EE:FF", "6", "-40", privacy, "Net")
+
+
+def test_is_sae_only_flags_wpa3_but_not_transition() -> None:
+    """WPA3/SAE-only is uncrackable by this tool and is flagged; a WPA2/WPA3
+    transition AP still exposes a WPA2 handshake, so it is not."""
+    assert scan.is_sae_only(_ap("WPA3"))
+    assert scan.is_sae_only(_ap("WPA3 CCMP SAE"))
+    assert not scan.is_sae_only(_ap("WPA2"))
+    assert not scan.is_sae_only(_ap("WPA2 WPA3"))  # transition mode
+    assert not scan.is_sae_only(_ap("WPA2 CCMP PSK"))

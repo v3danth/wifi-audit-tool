@@ -256,6 +256,25 @@ def _report_results(results: Sequence[tuple[scan.AP, str | None]]) -> None:
     logger.info("%d of %d handshake(s) cracked.", len(found), len(results))
 
 
+# Without an associated client there is no one to deauth, so a 4-way handshake
+# can only arrive if a client happens to connect; cap that passive wait short
+# instead of burning the full window (PMKID is the real clientless path).
+_NO_CLIENT_SECONDS = 15
+
+
+def _capture_budget(args: argparse.Namespace, client: str | None) -> tuple[int, int]:
+    """How long to capture one AP and how many deauth frames to send, adapted to
+    what will actually help. PMKID is clientless, so it keeps the full window and
+    no deauth. With an associated client, a targeted deauth plus the full window.
+    With no client, a broadcast deauth hits nobody, so drop it and shorten the
+    wait (capture still early-stops the moment a handshake lands)."""
+    if args.pmkid:
+        return args.seconds, 0
+    if client:
+        return args.seconds, args.deauth
+    return min(args.seconds, _NO_CLIENT_SECONDS), 0
+
+
 def _run_audit(selected: Sequence[scan.AP], args: argparse.Namespace,
                source: capture.WordSource,
                clients: list[scan.Client] | None = None) -> int:
@@ -275,11 +294,25 @@ def _run_audit(selected: Sequence[scan.AP], args: argparse.Namespace,
     clients = clients or []
     results: list[tuple[scan.AP, str | None]] = []
     for ap in selected:
+        if scan.is_sae_only(ap):
+            logger.warning("%s (%s) is WPA3/SAE: no offline handshake or PMKID "
+                           "attack applies and PMF blocks deauth -- skipping.",
+                           ap.essid, ap.bssid)
+            results.append((ap, None))
+            continue
+        if not radio.interface_exists(args.iface):
+            logger.error("interface %s is gone (USB reset or power drop?); "
+                         "stopping. Replug the adapter and rerun.", args.iface)
+            break
         client = scan.client_for(clients, ap.bssid)
+        if not client and not args.pmkid:
+            logger.info("%s has no associated client; a deauth reaches no one. "
+                        "Brief passive capture only -- use --pmkid for a "
+                        "clientless attack.", ap.essid)
+        seconds, deauth = _capture_budget(args, client)
         try:
-            key = capture.audit_target(ap, args.iface, source, args.seconds,
-                                       args.deauth, client, args.hashcat,
-                                       args.pmkid)
+            key = capture.audit_target(ap, args.iface, source, seconds,
+                                       deauth, client, args.hashcat, args.pmkid)
         except AircrackMissing as exc:
             # A missing suite will fail every target, so stop and report it.
             logger.error("%s", exc)

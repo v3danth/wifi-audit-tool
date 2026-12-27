@@ -83,6 +83,7 @@ def test_run_audit_continues_and_summarizes(
     """One target failing to capture must not abort the rest; the summary counts
     only the handshakes actually cracked."""
     monkeypatch.setattr(attest, "confirm_scope", lambda sel, log: True)
+    monkeypatch.setattr(cli.radio, "interface_exists", lambda iface: True)
     cracked = {"NetA": "foundkey1"}
 
     def fake_audit(ap: AP, iface: str, wl: str, secs: int, deauth: int = 0,
@@ -108,6 +109,7 @@ def test_run_audit_continues_and_summarizes(
 def test_run_audit_missing_suite_aborts(monkeypatch: pytest.MonkeyPatch) -> None:
     """A missing aircrack-ng fails every target, so the run stops with code 1."""
     monkeypatch.setattr(attest, "confirm_scope", lambda sel, log: True)
+    monkeypatch.setattr(cli.radio, "interface_exists", lambda iface: True)
 
     def missing(*_a: object, **_k: object) -> str:
         raise capture.AircrackMissing("aircrack-ng not found")
@@ -141,6 +143,25 @@ def test_run_audit_unconfirmed_scope_does_nothing(
     monkeypatch.setattr(capture, "audit_target", forbidden)
     rc = cli._run_audit([_ap("NetA", "AA:00:00:00:00:01")], _audit_args(), "wl.txt")
     assert rc == 0
+
+
+def test_capture_budget_full_window_with_client() -> None:
+    """A real client means a targeted deauth and the full capture window."""
+    args = _audit_args(seconds=60, deauth=5, pmkid=False)
+    assert cli._capture_budget(args, client="11:22:33:44:55:66") == (60, 5)
+
+
+def test_capture_budget_no_client_shortens_and_drops_deauth() -> None:
+    """No client: a broadcast deauth hits no one, so drop it and don't wait the
+    full window (capture still early-stops if a client happens to connect)."""
+    args = _audit_args(seconds=60, deauth=5, pmkid=False)
+    assert cli._capture_budget(args, client=None) == (cli._NO_CLIENT_SECONDS, 0)
+
+
+def test_capture_budget_pmkid_keeps_window_no_deauth() -> None:
+    """PMKID is clientless: full window, never a deauth, even with no client."""
+    args = _audit_args(seconds=60, deauth=5, pmkid=True)
+    assert cli._capture_budget(args, client=None) == (60, 0)
 
 
 def test_run_audit_empty_selection() -> None:

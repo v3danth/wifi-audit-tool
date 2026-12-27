@@ -64,6 +64,15 @@ capturing, and `--managed` for the text picker instead of the live TUI.
 - **Early-stop capture**: capture terminates the moment a usable handshake is
   seen (checked every few seconds), instead of waiting out the full `--seconds`
   window — typically a few seconds rather than 60.
+- **Adaptive time budget**: with an associated client, the full window plus a
+  targeted deauth; with *no* client, a broadcast deauth reaches no one, so it is
+  dropped and the wait is shortened (use `--pmkid` for a real clientless attack).
+- **Skips what it can't crack**: WPA3/SAE-only APs are skipped with a note — SAE
+  has no offline handshake/PMKID attack and WPA3's mandatory PMF rejects deauth.
+  WPA2/WPA3 *transition* APs are still attempted (they expose a WPA2 handshake).
+- **Dead-adapter guard**: if the USB adapter vanishes mid-run (driver reset or
+  power drop — `No such device`), the run stops with a clear message instead of
+  hammering a gone interface.
 - **Targeted deauth**: when an associated client is seen in the scan's station
   table, the deauth is aimed at that client (more reliable than broadcast).
 - **`--hashcat`**: crack on the GPU with hashcat mode 22000 (via `hcxpcapngtool`)

@@ -11,7 +11,7 @@ import subprocess
 __all__ = [
     "MonitorError", "parse_iface_types", "monitor_interfaces",
     "start_monitor", "stop_monitor", "release_interface", "restore_interface",
-    "restore_networking",
+    "restore_networking", "interface_exists",
 ]
 
 logger = logging.getLogger(__name__)
@@ -47,6 +47,17 @@ def _iw_dev_types() -> dict[str, str]:
 def monitor_interfaces() -> set[str]:
     """Names of interfaces currently in monitor mode."""
     return {name for name, mode in _iw_dev_types().items() if mode == "monitor"}
+
+
+def interface_exists(iface: str) -> bool:
+    """Whether `iface` is currently present. A USB adapter can vanish mid-run on
+    a driver reset or power-management drop (the kernel then reports 'No such
+    device'); detecting that lets the caller stop with a clear message instead
+    of hammering a dead interface."""
+    try:
+        return iface in _iw_dev_types()
+    except MonitorError:
+        return False
 
 
 def _airmon(*args: str) -> None:

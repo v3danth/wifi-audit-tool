@@ -53,3 +53,18 @@ def test_restore_none_is_noop(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(radio, "restore_networking",
                         lambda: pytest.fail("no-op expected"))
     radio.restore_interface("wlan0", "none")
+
+
+def test_interface_exists(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Present interfaces are detected; a vanished adapter reads as absent, and a
+    missing `iw` does not raise (treated as gone)."""
+    monkeypatch.setattr(radio, "_iw_dev_types",
+                        lambda: {"wlan0mon": "monitor", "wlp5s0": "managed"})
+    assert radio.interface_exists("wlan0mon")
+    assert not radio.interface_exists("wlx2887bac7faa3")
+
+    def boom() -> dict[str, str]:
+        raise radio.MonitorError("iw not found")
+
+    monkeypatch.setattr(radio, "_iw_dev_types", boom)
+    assert not radio.interface_exists("wlan0mon")
