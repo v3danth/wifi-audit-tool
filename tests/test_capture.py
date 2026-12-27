@@ -62,7 +62,7 @@ def test_audit_target_file_source_uses_crack(
     monkeypatch: pytest.MonkeyPatch) -> None:
     """A string source is a wordlist file: audit_target routes to _crack."""
     monkeypatch.setattr(capture, "_capture_handshake",
-                        lambda ap, iface, secs, deauth: Path("cap-01.cap"))
+                        lambda ap, iface, secs, deauth, client=None: Path("cap-01.cap"))
     monkeypatch.setattr(capture, "_crack",
                         lambda cap, bssid, wl: "phonekey123")
     assert capture.audit_target(_AP, "wlan0mon", "wl.txt", 60) == "phonekey123"
@@ -73,7 +73,7 @@ def test_audit_target_factory_source_streams(
     """A callable source streams: audit_target routes to _crack_stream and the
     factory is invoked to get a fresh iterator."""
     monkeypatch.setattr(capture, "_capture_handshake",
-                        lambda ap, iface, secs, deauth: Path("cap-01.cap"))
+                        lambda ap, iface, secs, deauth, client=None: Path("cap-01.cap"))
     seen: dict[str, object] = {}
 
     def fake_stream(cap: Path, bssid: str, candidates: object) -> str:
@@ -84,6 +84,17 @@ def test_audit_target_factory_source_streams(
     source = lambda: iter(["aaaaaaaa", "bbbbbbbb"])  # noqa: E731
     assert capture.audit_target(_AP, "wlan0mon", source, 60) == "streamedkey"
     assert seen["candidates"] == ["aaaaaaaa", "bbbbbbbb"]
+
+
+def test_deauth_targets_client_when_given(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A client MAC makes the deauth targeted (aireplay-ng -c); without one it is
+    a broadcast deauth."""
+    cmds: list[list[str]] = []
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **k: cmds.append(cmd))
+    capture._deauth("AA:BB:CC:DD:EE:FF", "wlan0mon", 5, client="DE:AD:BE:EF:00:01")
+    capture._deauth("AA:BB:CC:DD:EE:FF", "wlan0mon", 5)
+    assert "-c" in cmds[0] and "DE:AD:BE:EF:00:01" in cmds[0]
+    assert "-c" not in cmds[1]
 
 
 @pytest.mark.parametrize("output,expected", [

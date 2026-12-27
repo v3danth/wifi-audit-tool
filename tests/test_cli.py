@@ -85,7 +85,8 @@ def test_run_audit_continues_and_summarizes(
     monkeypatch.setattr(attest, "confirm_scope", lambda sel, log: True)
     cracked = {"NetA": "foundkey1"}
 
-    def fake_audit(ap: AP, iface: str, wl: str, secs: int, deauth: int = 0) -> str:
+    def fake_audit(ap: AP, iface: str, wl: str, secs: int, deauth: int = 0,
+                   client: str | None = None) -> str:
         if ap.essid == "NetB":
             raise OSError("adapter vanished")
         return cracked.get(ap.essid)  # type: ignore[return-value]

@@ -5,7 +5,7 @@ import csv
 from dataclasses import dataclass
 from pathlib import Path
 
-__all__ = ["AP", "parse_scan"]
+__all__ = ["AP", "Client", "parse_scan", "parse_clients", "client_for"]
 
 # airodump-ng CSV layout: the AP table starts after a "BSSID" header row and
 # ends where the client table ("Station MAC") begins.
@@ -16,6 +16,13 @@ _PRIVACY_COL = 5
 _POWER_COL = 8
 _ESSID_COL = 13
 _MIN_COLS = 14
+
+# Client (station) table columns: station MAC, and the BSSID it is associated
+# with (or "(not associated)").
+_CLIENT_STATION_COL = 0
+_CLIENT_BSSID_COL = 5
+_CLIENT_MIN_COLS = 6
+_NOT_ASSOCIATED = "(not associated)"
 
 
 @dataclass(frozen=True)
@@ -56,3 +63,41 @@ def parse_scan(path: str | Path) -> list[AP]:
             if (ap := _ap_from_row(cells)) is not None:
                 aps.append(ap)
     return aps
+
+
+@dataclass(frozen=True)
+class Client:
+    """One station (client) seen in a scan, and the AP it is associated with."""
+
+    station: str
+    bssid: str   # associated AP BSSID, or "(not associated)"
+
+
+def parse_clients(path: str | Path) -> list[Client]:
+    """Return the associated stations in an airodump-ng CSV (the table after the
+    "Station MAC" header). Unassociated stations are kept too, with bssid set to
+    "(not associated)". Raises FileNotFoundError if the file is not there yet."""
+    clients: list[Client] = []
+    in_clients = False
+    with Path(path).open(newline="", encoding="utf-8", errors="replace") as handle:
+        for row in csv.reader(handle):
+            cells = [cell.strip() for cell in row]
+            if not cells or not cells[0]:
+                continue
+            if cells[0] == _CLIENT_HEADER:
+                in_clients = True
+                continue
+            if in_clients and len(cells) > _CLIENT_BSSID_COL and ":" in cells[0]:
+                clients.append(Client(station=cells[_CLIENT_STATION_COL],
+                                      bssid=cells[_CLIENT_BSSID_COL]))
+    return clients
+
+
+def client_for(clients: list[Client], bssid: str) -> str | None:
+    """A station MAC associated with `bssid`, or None. A targeted deauth of an
+    associated client forces a handshake faster than a broadcast deauth."""
+    needle = bssid.lower()
+    for client in clients:
+        if client.bssid.lower() == needle and client.bssid != _NOT_ASSOCIATED:
+            return client.station
+    return None

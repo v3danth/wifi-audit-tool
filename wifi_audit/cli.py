@@ -245,10 +245,12 @@ def _report_results(results: Sequence[tuple[scan.AP, str | None]]) -> None:
 
 
 def _run_audit(selected: Sequence[scan.AP], args: argparse.Namespace,
-               source: capture.WordSource) -> int:
+               source: capture.WordSource,
+               clients: list[scan.Client] | None = None) -> int:
     """Attest the selection, then capture and crack every target with `source`
     (a wordlist file or a streaming factory), continuing past any that fail and
-    reporting a summary at the end."""
+    reporting a summary at the end. `clients` lets a deauth target an associated
+    station directly."""
     if not selected:
         logger.info("Nothing selected.")
         return 0
@@ -258,11 +260,13 @@ def _run_audit(selected: Sequence[scan.AP], args: argparse.Namespace,
         logger.info("Dry run: selection logged, no capture performed.")
         return 0
 
+    clients = clients or []
     results: list[tuple[scan.AP, str | None]] = []
     for ap in selected:
+        client = scan.client_for(clients, ap.bssid)
         try:
             key = capture.audit_target(ap, args.iface, source,
-                                       args.seconds, args.deauth)
+                                       args.seconds, args.deauth, client)
         except AircrackMissing as exc:
             # A missing suite will fail every target, so stop and report it.
             logger.error("%s", exc)
@@ -286,13 +290,15 @@ def cmd_pick(args: argparse.Namespace) -> int:
     if not aps:
         logger.error("no access points in %s", args.csv)
         return 1
-    return _run_audit(picker.select_targets(aps), args, args.wordlist)
+    clients = scan.parse_clients(args.csv)
+    return _run_audit(picker.select_targets(aps), args, args.wordlist, clients)
 
 
 def cmd_tui(args: argparse.Namespace) -> int:
     """Live curses target selection and audit."""
-    return _run_audit(tui.select_targets(args.csv, args.refresh), args,
-                      args.wordlist)
+    selected = tui.select_targets(args.csv, args.refresh)
+    clients = scan.parse_clients(args.csv)
+    return _run_audit(selected, args, args.wordlist, clients)
 
 
 def _teardown(iface: str, monitor: str, strategy: str, keep_monitor: bool) -> None:
@@ -381,8 +387,11 @@ def cmd_auto(args: argparse.Namespace) -> int:
             selected = tui.select_targets(csv, args.refresh)
         scanner.terminate()
         scanner = None
+        clients: list[scan.Client] = []
+        with contextlib.suppress(FileNotFoundError):
+            clients = scan.parse_clients(csv)
         args.iface = monitor  # capture runs on the monitor interface
-        return _run_audit(selected, args, source)
+        return _run_audit(selected, args, source, clients)
     except AircrackMissing as exc:
         logger.error("%s", exc)
         return 1
